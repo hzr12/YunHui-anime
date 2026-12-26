@@ -13,6 +13,40 @@ DEFAULT_MODEL_ID = "XHToken/Spark-X2.6-1.7B"
 DEFAULT_REVISION = "68502687140ab16c523253f667bc9c74265da7e0"
 
 
+def patch_transformers5_tied_keys() -> bool:
+    """Make transformers 5.x tolerate 4.x-style list `_tied_weights_keys`.
+
+    Official modeling_spark.py declares `_tied_weights_keys = ["lm_head.weight"]` (a
+    list), while transformers 5.x `PreTrainedModel.get_expanded_tied_weights_keys()`
+    expects a dict and crashes on `tied_mapping.keys()` during `post_init()`.
+
+    Patching the *base class method* works regardless of when trust_remote_code
+    dynamically imports modeling_spark.py (AutoConfig only loads configuration_spark.py,
+    so patching the Spark class eagerly before from_pretrained cannot work).
+
+    Returns True on first application (transformers 5.x), False otherwise.
+    """
+    try:
+        from transformers.modeling_utils import PreTrainedModel
+    except ImportError:
+        return False
+    if getattr(PreTrainedModel, "_yh_tied_keys_shim", False):
+        return False
+    orig = PreTrainedModel.get_expanded_tied_weights_keys
+
+    def _safe_get_expanded_tied_weights_keys(self, *args, **kwargs):
+        tm = getattr(self, "_tied_weights_keys", None)
+        if isinstance(tm, (list, tuple)):
+            # Convert 4.x list of tied weight names to a 5.x target->source dict.
+            # Spark's config has tie_word_embeddings=False, so this is a no-op in practice.
+            self._tied_weights_keys = {k: "model.embedding.weight" for k in tm}
+        return orig(self, *args, **kwargs)
+
+    PreTrainedModel.get_expanded_tied_weights_keys = _safe_get_expanded_tied_weights_keys
+    PreTrainedModel._yh_tied_keys_shim = True
+    return True
+
+
 def patch_spark_for_transformers5(module) -> bool:
     """Make the official modeling_spark.py work on transformers 5.x.
 
@@ -23,17 +57,12 @@ def patch_spark_for_transformers5(module) -> bool:
     kwargs) makes the *unchanged* official Spark code run on 5.x. We verified
     this on transformers 5.22.2 with a tiny Spark2_5Model forward (CPU).
 
-    Additionally, transformers 5.x `get_expanded_tied_weights_keys` expects
-    `_tied_weights_keys` to be a dict mapping target->source, while the official
-    Spark class declares `_tied_weights_keys = ["lm_head.weight"]` (list, 4.x
-    style).  Convert it to {"lm_head.weight": "model.embedding.weight"}
-    (only when tie_word_embeddings=True would it matter; Spark's config has
-    tie_word_embeddings=False, but post_init still calls the function).
+    Additionally converts `_tied_weights_keys` list -> dict on any Spark class
+    already present in `module` (see also patch_transformers5_tied_keys).
 
     Returns True when the shim was applicable (i.e. 5.x semantics detected).
     """
     import inspect
-    # 1) _tied_weights_keys list -> dict (patch class before instantiation)
     for cls in vars(module).values():
         if isinstance(cls, type) and isinstance(getattr(cls, "_tied_weights_keys", None), (list, tuple)):
             cls._tied_weights_keys = {k: "model.embedding.weight" for k in cls._tied_weights_keys}
@@ -74,19 +103,27 @@ class SparkHFBackend(nn.Module):
             use_fast=True, local_files_only=False)
         if self.tokenizer.pad_token_id is None:
             self.tokenizer.pad_token = self.tokenizer.eos_token
-        # Apply the transformers 5.x shim BEFORE from_pretrained instantiates the class:
-        # _tied_weights_keys list->dict patch must happen in module dict before post_init.
-        from transformers import AutoConfig
-        import sys as _sys
-        cfg = AutoConfig.from_pretrained(model_id, revision=revision, trust_remote_code=True)
-        self.used_tf5_shim = False
-        for mod_name, mod in list(_sys.modules.items()):
-            if "modeling_spark" in mod_name and hasattr(mod, "create_causal_mask"):
-                self.used_tf5_shim = patch_spark_for_transformers5(mod) or self.used_tf5_shim
+
+        # 1) Base-class shim must be installed BEFORE from_pretrained() calls post_init().
+        self.tied_keys_shim = patch_transformers5_tied_keys()
+
+        # 2) Load the model (trust_remote_code dynamically imports modeling_spark.py here).
         self.model = AutoModelForCausalLM.from_pretrained(
             model_id, revision=revision, trust_remote_code=True,
             torch_dtype=dtype, device_map=None, low_cpu_mem_usage=True,
         )
+
+        # 3) Now that modeling_spark.py is in sys.modules, apply the mask shim before
+        #    any forward pass (encode_ids -> create_causal_mask).
+        import sys as _sys
+        self.used_tf5_shim = False
+        for mod_name, mod in list(_sys.modules.items()):
+            if "modeling_spark" in mod_name and hasattr(mod, "create_causal_mask"):
+                self.used_tf5_shim = patch_spark_for_transformers5(mod) or self.used_tf5_shim
+        if self.tied_keys_shim or self.used_tf5_shim:
+            print(f"[spark-hf] transformers 5.x shim active "
+                  f"(tied_keys={self.tied_keys_shim}, mask={self.used_tf5_shim})", flush=True)
+
         self.model.to(device)
         self.model.eval()
         self.model.requires_grad_(False)

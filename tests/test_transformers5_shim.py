@@ -92,3 +92,16 @@ def test_shim_fixes_tied_weights_keys_type():
     cfg.tie_word_embeddings = True  # force the get_expanded_tied_weights_keys path
     m = ms.Spark2_5ForCausalLM(cfg)
     assert m(input_ids=cfgd["ids"]).logits.shape[0] == cfgd["ids"].shape[0]
+
+
+def test_tied_keys_shim_survives_late_dynamic_import():
+    """Cloud failure order: base shim installed before trust_remote_code loads modeling_spark."""
+    from yunhui_anime.text.spark_hf import patch_transformers5_tied_keys
+    assert patch_transformers5_tied_keys() is True  # second call is idempotent (returns False)
+    assert patch_transformers5_tied_keys() is False
+    import importlib
+    ms = importlib.import_module("spark_pkg.modeling_spark")
+    cfgd = torch.load(CFG, weights_only=False)
+    cfg = ms.Spark2_5Config(**{k: v for k, v in cfgd["config"].items() if k not in ("model_type",)})
+    m = ms.Spark2_5ForCausalLM(cfg)  # previously crashed with AttributeError: 'list' object has no attribute 'keys'
+    assert m(input_ids=cfgd["ids"]).logits.shape[0] == cfgd["ids"].shape[0]
