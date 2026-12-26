@@ -18,7 +18,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--quant", default="q8_0", choices=["f32", "f16", "q8_0"])
+    ap.add_argument("--quant", default="q8_0", choices=["f32", "f16", "q8_0", "q4_k_m"])
     args = ap.parse_args()
     export_checkpoint(Path(args.ckpt), Path(args.out), args.quant)
 

@@ -104,7 +104,7 @@ def load_gguf_dit(gguf_path: Path):
     dit.load_state_dict(dit_sd, strict=False)
     ad.load_state_dict(ad_sd, strict=False)
     quant = meta.get("yunhui.quant", "?")
-    if quant not in ("f16", "f32", "q8_0"):
+    if quant not in ("f16", "f32", "q8_0", "q4_k_m"):
         print(f"[YunHuiGGUF] warning: quant {quant} not quality-gated")
     dit.eval()
     ad.eval()
@@ -120,7 +120,7 @@ class YunHuiAnimeLoaderGGUF:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "model_name": (["YunHui-anime-v0.1-Q8_0.gguf"],),
+                "model_name": (["YunHui-anime-v0.1-Q8_0.gguf", "YunHui-anime-v0.1-q4_k_m.gguf"],),
                 "dtype": (["bf16", "fp32"],),
             }
         }

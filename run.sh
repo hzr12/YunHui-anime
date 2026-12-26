@@ -31,7 +31,7 @@ PUBLISH=0
 PROBE_ONLY=0
 SMOKE=0
 VERSION="0.1"
-QUANT="q8_0"
+QUANTS=("q8_0" "q4_k_m")   # publish both Q8_0 (gated quality) and Q4_K_M (non-commercial sample)
 
 export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
 export LIVE_INDEX="${LIVE_INDEX:-1}"
@@ -54,7 +54,7 @@ while [[ $# -gt 0 ]]; do
     --probe-only) PROBE_ONLY=1; shift ;;
     --smoke)      SMOKE=1; shift ;;
     --version)    VERSION="$2"; shift 2 ;;
-    --quant)      QUANT="$2"; shift 2 ;;
+    --quants)     IFS="," read -r -a QUANTS <<< "$2"; shift 2 ;;
     -h|--help)    sed -n '2,30p' "$0"; exit 0 ;;
     *)            die "unknown argument: $1 (use --help)" ;;
   esac
@@ -76,8 +76,7 @@ fi
 # ------------------------------------------------------------------------------
 log "Python: $(python -V 2>&1)"
 python tools/check_env.py || die "environment check failed; install missing packages from requirements.txt"
-python -c "import torch; assert hasattr(torch.optim,'Muon'), 'torch.optim.Muon missing'" \
-  || die "torch>=2.9 with Muon required (cloud image has 2.12+rocm7.14.1)"
+python -c "import torch; assert hasattr(torch.optim,'Muon'), 'torch.optim.Muon missing'" || die "torch>=2.9 with Muon required (cloud image has 2.12+rocm7.14.1)"
 
 # ------------------------------------------------------------------------------
 # 2. Hardware probe (optional stop)
@@ -132,10 +131,14 @@ if [[ "$PUBLISH" == "1" ]]; then
   [[ -n "$LATEST" ]] || die "no checkpoint found under out/ for export"
   EXPORT_DIR="out/exports/v${VERSION}"
   mkdir -p "$EXPORT_DIR"
-  log "Exporting $LATEST -> $EXPORT_DIR (safetensors + Q8_0 GGUF)"
+  log "Exporting $LATEST -> $EXPORT_DIR (safetensors + Q8_0 + Q4_K_M GGUF)"
   python tools/export_comfy.py --ckpt "$LATEST" --out "$EXPORT_DIR" --version "$VERSION"
-  python tools/export_gguf.py --ckpt "$LATEST" \
-      --out "$EXPORT_DIR/YunHui-anime-v${VERSION}-${QUANT}.gguf" --quant "$QUANT"
+  for Q in "${QUANTS[@]}"; do
+    QNAME="$Q"; [[ "$Q" == "q4_k_m" ]] && QNAME="Q4_K_M"
+    [[ "$Q" == "q8_0" ]] && QNAME="Q8_0"
+    python tools/export_gguf.py --ckpt "$LATEST" \
+        --out "$EXPORT_DIR/YunHui-anime-v${VERSION}-${QNAME}.gguf" --quant "$Q"
+  done
   [[ -n "${YH_CLOUD_REPO:-}" ]] || die "--publish requires YH_CLOUD_REPO=<user>/YunHui-anime"
   log "Publishing to ModelScope: https://modelscope.cn/models/${YH_CLOUD_REPO}"
   python tools/publish_modelscope.py --repo "$YH_CLOUD_REPO" --dir "$EXPORT_DIR"

@@ -16,6 +16,7 @@ GGUF_MAGIC = b"GGUF"
 GGML_F32 = 0
 GGML_F16 = 1
 GGML_Q8_0 = 8
+GGML_Q4_K = 12
 
 
 def _read_str(b: memoryview, off: int):
@@ -106,6 +107,12 @@ def read_gguf(path: str | Path) -> tuple[dict, dict[str, torch.Tensor]]:
         elif qtype == GGML_Q8_0:
             nbytes = (int(np.prod(shape)) // 32) * 34
             t = _dequant_q8_0(data[raw_off : raw_off + nbytes], shape)
+        elif qtype == GGML_Q4_K:
+            nbytes = (int(np.prod(shape)) // 256) * 144
+            import gguf as _gguf
+            arr = np.frombuffer(data, dtype=np.uint8, count=nbytes, offset=raw_off)
+            t = torch.from_numpy(_gguf.quants.dequantize(arr, _gguf.GGMLQuantizationType.Q4_K)
+                                 .reshape(shape).astype(np.float32))
         else:
             raise ValueError(f"tensor {name}: unsupported quant type {qtype}")
         tensors[name] = t

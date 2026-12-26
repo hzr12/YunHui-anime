@@ -19,6 +19,7 @@ import torch
 GGML_F32 = 0
 GGML_F16 = 1
 GGML_Q8_0 = 8
+GGML_Q4_K = 12
 
 
 def _q8_0_quantize(w: torch.Tensor) -> bytes:
@@ -42,6 +43,9 @@ def _tensor_bytes(t: torch.Tensor, qtype: int) -> bytes:
         return t.half().numpy().tobytes()
     if qtype == GGML_Q8_0:
         return _q8_0_quantize(t)
+    if qtype == GGML_Q4_K:
+        from .q4k_quant import quantize_q4_k
+        return quantize_q4_k(t.float().numpy())
     raise ValueError(f"quant type {qtype} not supported")
 
 
@@ -73,12 +77,12 @@ def _write_gguf(path: Path, tensors: dict, meta: dict) -> int:
     infos = bytearray()
     data = bytearray()
     for name, (qtype, shape, raw) in tensors.items():
+        pad = (-len(data)) % 32
+        data += b"\0" * pad
         infos += _gguf_string(name) + struct.pack("<I", len(shape))
         infos += struct.pack("<" + "Q" * len(shape), *reversed(shape))
         infos += struct.pack("<I", qtype)
-        infos += struct.pack("<Q", len(data))
-        pad = (-len(data)) % 32
-        data += b"\0" * pad
+        infos += struct.pack("<Q", len(data))  # offset after this tensor's 32B alignment pad
         data += raw
     buf += infos
     pad = (-len(buf)) % 32
@@ -89,7 +93,8 @@ def _write_gguf(path: Path, tensors: dict, meta: dict) -> int:
 
 
 def quantize_choice(s: str) -> int:
-    return {"f32": GGML_F32, "f16": GGML_F16, "q8_0": GGML_Q8_0}[s.lower()]
+    return {"f32": GGML_F32, "f16": GGML_F16, "q8_0": GGML_Q8_0,
+            "q4_k_m": GGML_Q4_K}[s.lower()]
 
 
 def export_checkpoint(ckpt: Path, out: Path, quant: str = "q8_0") -> int:
@@ -114,7 +119,10 @@ def export_checkpoint(ckpt: Path, out: Path, quant: str = "q8_0") -> int:
         # GGUF q8_0 blocks run along the last (fastest) gguf dim, which is torch shape[0].
         # gguf-py also validates that the *byte* row length is a multiple of the block size,
         # so both torch dims must be multiples of 32 for a clean q8 export.
-        qt = qtype if (t.ndim == 2 and t.shape[0] % 32 == 0 and t.shape[1] % 32 == 0) else GGML_F16
+        if qtype == GGML_Q4_K:
+            qt = qtype if (t.ndim == 2 and t.shape[0] % 256 == 0 and t.shape[1] % 256 == 0) else GGML_Q8_0
+        else:
+            qt = qtype if (t.ndim == 2 and t.shape[0] % 32 == 0 and t.shape[1] % 32 == 0) else GGML_F16
         raw = _tensor_bytes(t, qt)
         tensors[name] = (qt, list(t.shape), raw)
 

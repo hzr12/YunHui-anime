@@ -46,7 +46,7 @@ export YH_CLOUD_REPO=<user>/YunHui-anime
 ./run.sh                                  # full pipeline (probe -> assets -> train -> auto cloud ckpt)
 ./run.sh --smoke                          # CPU smoke, no downloads
 ./run.sh --probe-only                     # GPU/SDPA/Muon/bf16 probe only
-./run.sh --steps 5000 --publish           # short run, then export safetensors + Q8 GGUF to ModelScope
+./run.sh --steps 5000 --publish           # short run, then export safetensors + Q8_0 + Q4_K_M GGUF to ModelScope
 ```
 
 `run.sh` defaults: `LIVE_INDEX=1` (zero-disk concurrent index), `DATA_SOURCE=modelscope`
