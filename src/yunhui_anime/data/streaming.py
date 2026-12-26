@@ -197,6 +197,10 @@ def _resize_pil(img, max_side=1024, max_pixels=1024 * 1024, min_side=256):
 # ModelScope mirror of danbooru2026 (same layout: original/data-XXXX.tar, 1000 shards)
 MS_REPOS = {"danbooru2026": "mirror013/danbooru2026"}
 
+# booru-essence-2026 (HF, cc-by-nc-sa-4.0; non-commercial use OK): 48 tar shards,
+# each image + .json (md5/source/rating/caption_bucket/tags/caption) + .txt (natural caption)
+ESSENCE_REPO = "RicemanT/booru-essence-2026-tars"
+
 
 class StreamingTarShards:
     """Iterate over (source, shard, member_name, bytes) from tar shards.
@@ -213,6 +217,8 @@ class StreamingTarShards:
         self.s.verify = False
 
     def shard_url(self, source: str, shard: int) -> str:
+        if source == "booru-essence-2026":
+            return (f"{self.base}/datasets/{ESSENCE_REPO}/resolve/main/train-{shard:06d}.tar")
         if self.endpoint == "modelscope":
             repo_id = MS_REPOS.get(source)
             if not repo_id:

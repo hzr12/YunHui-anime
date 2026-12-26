@@ -45,13 +45,26 @@ class BucketMixtureStream(IterableDataset):
             rows = select_ids(self.db_path, bucket, self.targets[bucket])
             for iid, src, cap in rows:
                 sel.setdefault(src, {})[iid] = (bucket, cap)
+        if os.environ.get("INCLUDE_ESSENCE") == "1":
+            ep = self.index_dir / "index_essence.sqlite"
+            if ep.exists():
+                import sqlite3
+                con = sqlite3.connect(str(ep))
+                for md5, bucket, rating, cap in con.execute(
+                        "SELECT md5, bucket, rating, caption FROM entries WHERE bucket='safe'"):
+                    # essence captions are natural language; use them directly
+                    sel.setdefault("booru-essence-2026", {})[md5] = ("sfw", cap)
+                con.close()
         self._selection = sel
         return sel
 
     def _shards(self):
         if self.shard_queue is not None:
             return self.shard_queue
-        return [(src, s) for src in ("danbooru2026", "gelbooru2026") for s in range(1000)]
+        out = [(src, s) for src in ("danbooru2026", "gelbooru2026") for s in range(1000)]
+        if os.environ.get("INCLUDE_ESSENCE") == "1":
+            out += [("booru-essence-2026", i) for i in range(48)]
+        return out
 
     def __iter__(self):
         from io import BytesIO
@@ -63,11 +76,52 @@ class BucketMixtureStream(IterableDataset):
             wanted = sel.get(src) or {}
             if not wanted:
                 continue
-            # only ids that live in this shard (id % 1000 == shard)
-            want = {i: v for i, v in wanted.items() if i % 1000 == shard}
+            # only ids that live in this shard (numeric ids use id % 1000 == shard;
+            # essence md5 ids are pre-grouped per shard, no filter needed)
+            if src == "booru-essence-2026":
+                want = wanted
+            else:
+                want = {i: v for i, v in wanted.items() if i % 1000 == shard}
             if not want:
                 continue
             try:
+                if src == "booru-essence-2026":
+                    # members are named <md5>.png/.json/.txt; iterate raw members
+                    from .streaming import _HTTPStream
+                    url = streamer.shard_url(src, shard)
+                    stream = _HTTPStream(url, streamer.s)
+                    import tarfile as _tf
+                    with _tf.open(fileobj=stream, mode="r|") as tf:
+                        for m in tf:
+                            if not m.isfile():
+                                continue
+                            name = m.name
+                            if not (name.endswith(".png") or name.endswith(".jpg") or name.endswith(".jpeg")):
+                                continue
+                            stem = name.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+                            if stem not in want:
+                                continue
+                            f = tf.extractfile(m)
+                            if f is None:
+                                continue
+                            data = f.read()
+                            from PIL import Image
+                            try:
+                                img = Image.open(BytesIO(data))
+                                img.load()
+                            except Exception:
+                                continue
+                            img = _resize_pil(img, self.max_side, self.max_pixels)
+                            if img is None:
+                                continue
+                            bucket, caption = want[stem]
+                            yield {"image": img, "caption": caption, "bucket": bucket,
+                                   "id": stem, "source": src, "shard": shard}
+                            step += 1
+                            seen += 1
+                            if self.max_steps and step >= self.max_steps:
+                                return
+                    continue
                 for iid, data in streamer.iter_shard(src, shard, want_ids=set(want.keys())):
                     from PIL import Image
                     try:

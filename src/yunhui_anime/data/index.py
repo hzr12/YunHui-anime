@@ -151,6 +151,62 @@ def select_ids(db_path: str | os.PathLike, bucket: str, n: int,
     return out
 
 
+def build_essence_index_direct(out_dir: str | os.PathLike, max_images: int = 20000,
+                               max_shards: int = 48, db_name: str = "index_essence.sqlite"):
+    """Stream essence-2026 tar shards; collect (md5, rating, caption) triples."""
+    import io as _io, tarfile as _tf, json as _json
+    from .streaming import StreamingTarShards
+    out_dir = Path(out_dir); out_dir.mkdir(parents=True, exist_ok=True)
+    db = out_dir / db_name
+    con = connect(db)
+    con.execute("CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "md5 TEXT, source TEXT, bucket TEXT, rating TEXT, caption TEXT)")
+    streamer = StreamingTarShards()
+    n = 0
+    for shard in range(max_shards):
+        if n >= max_images:
+            break
+        url = streamer.shard_url("booru-essence-2026", shard)
+        try:
+            from .streaming import _HTTPStream
+            stream = _HTTPStream(url, streamer.s)
+            with _tf.open(fileobj=stream, mode="r|") as tf:
+                pending_img = None
+                for m in tf:
+                    if not m.isfile():
+                        continue
+                    name = m.name
+                    if name.endswith(".png") or name.endswith(".jpg") or name.endswith(".jpeg"):
+                        # image member: we only need md5 + rating later from json
+                        pending_img = name.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+                        f = tf.extractfile(m)
+                        if f is not None:
+                            f.read()  # skip image bytes
+                    elif name.endswith(".json"):
+                        f = tf.extractfile(m)
+                        if f is None:
+                            continue
+                        j = _json.loads(f.read().decode("utf-8", "ignore"))
+                        md5 = j.get("md5") or pending_img
+                        con.execute("INSERT INTO entries(md5,source,bucket,rating,caption) "
+                                    "VALUES (?,?,?,?,?)",
+                                    (md5, j.get("source", "danbooru"), j.get("caption_bucket"),
+                                     j.get("rating"), j.get("caption") or j.get("tags")))
+                        n += 1
+                        if n >= max_images:
+                            break
+                    elif name.endswith(".txt"):
+                        f = tf.extractfile(m)
+                        if f is not None:
+                            f.read()  # caption already in json
+                con.commit()
+        except Exception as e:
+            print(f"[essence] shard {shard} failed: {type(e).__name__}: {str(e)[:100]}")
+            continue
+    con.commit(); con.close()
+    return {"images": n}
+
+
 def caption_lookup(db_path):
     con = sqlite3.connect(str(db_path))
 
