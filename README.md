@@ -63,18 +63,20 @@ position embeddings) and all sizes are multiples of 16 (8x VAE * 2x patch).
 
 ## End-to-end runner (Linux cloud, ROCm)
 
-```bash
-export MODELSCOPE_TOKEN=ms_xxx
-export YH_CLOUD_REPO=<user>/YunHui-anime
-./run.sh                                  # full pipeline (probe -> assets -> train -> auto cloud ckpt)
-./run.sh --smoke                          # CPU smoke, no downloads
-./run.sh --probe-only                     # GPU/SDPA/Muon/bf16 probe only
-./run.sh --steps 5000 --publish           # short run, then export safetensors + Q4_K_M GGUF (Q8_0 optional via `--quants`) to ModelScope
-```
+`run.sh` defaults to `configs/mixed_res.yaml`: one weight trained on 256/512/1024 px
+in the same stream (34/33/33%), with 35% NL / 15% e621-in-NL captions and zero-disk
+live indexing (`LIVE_INDEX=1`, `DATA_SOURCE=modelscope`).
 
-`run.sh` defaults: `LIVE_INDEX=1` (zero-disk concurrent index), `DATA_SOURCE=modelscope`
-(danbooru2026 via ModelScope CDN), `INCLUDE_ESSENCE=1` with strict `NL_RATIO=0.35` /
-`NL_E621_RATIO=0.15`, `SWANLAB_MODE=local`.  All are overridable by env vars.
+```bash
+export HF_ENDPOINT=https://hf-mirror.com
+export MODELSCOPE_TOKEN=ms_xxx
+export YH_CLOUD_REPO=<user>/YunHui-anime   # auto-created as a private repo on first upload
+./run.sh --probe-only                  # hardware check
+./run.sh --steps 100                   # short run; verify cloud checkpoint upload
+./run.sh                               # full training (--resume auto by default)
+./run.sh --publish                     # at end: export safetensors + Q4_K_M GGUF to ModelScope
+./run.sh --publish --quants q4_k_m,q8_0  # include optional Q8_0
+```
 
 ## Quick checks
 

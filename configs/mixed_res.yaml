@@ -36,7 +36,7 @@ train:
   device: cuda
   amp_dtype: bfloat16
   grad_checkpoint: true
-  batch_size: 1
+  batch_size: 16
   grad_accum: 8
   muon_lr: 0.02
   adamw_lr: 0.0001
