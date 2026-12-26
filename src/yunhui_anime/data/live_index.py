@@ -157,7 +157,11 @@ class LiveIndex:
                 f = _HTTPRange(url)
                 pf = pq.ParquetFile(f)
                 n_rg = pf.metadata.num_row_groups
-                for rg in range(n_rg):
+                from tqdm.auto import tqdm
+                rg_bar = tqdm(range(n_rg), desc=f"index:{src}", unit="rg",
+                              dynamic_ncols=True, leave=False,
+                              bar_format="{l_bar}{bar:20}{r_bar}")
+                for rg in rg_bar:
                     if all(self._counts[b] >= self.targets.get(b, 10**18)
                            for b in ("sfw", "nsfw")):
                         break
@@ -178,6 +182,9 @@ class LiveIndex:
                             self._by_bucket[b].append(int(_id))
                             self._counts[b] += 1
                     self._scan_progress = min(1.0, (rg + 1) / n_rg)
+                    rg_bar.set_postfix(sfw=self._counts["sfw"], nsfw=self._counts["nsfw"],
+                                       refresh=False)
+                rg_bar.close()
             self._ready.set()
         except Exception as e:  # noqa: BLE001
             self._errors.append(f"{type(e).__name__}: {e}")

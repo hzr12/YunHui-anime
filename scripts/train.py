@@ -255,6 +255,11 @@ def real_loop(cfg: dict, trainer, args):
     it = iter(ds)
     grad_accum = trainer.grad_accum
     done = False
+
+    from tqdm.auto import tqdm
+    pbar = tqdm(total=trainer.total_steps, initial=trainer.step,
+                desc="YunHui-anime", unit="step", dynamic_ncols=True,
+                bar_format="{l_bar}{bar:30}{r_bar}", leave=True)
     while not done and trainer.step < trainer.total_steps:
         batches = []
         for _ in range(grad_accum):
@@ -277,11 +282,18 @@ def real_loop(cfg: dict, trainer, args):
             sw.log_step(trainer.step, loss,
                         lrs[0] if lrs else 0.0,
                         lrs[-1] if len(lrs) > 1 else 0.0)
+        lrs = [g["lr"] for g in trainer.opt.param_groups]
+        pbar.set_postfix(loss=f"{loss:.4f}",
+                         lr_muon=f"{lrs[0]:.3g}" if lrs else "0",
+                         idx=f"{ds.index.progress:.0%}" if hasattr(ds, "index") else "-",
+                         refresh=False)
+        pbar.update(1)
         if trainer.step % trainer.eta_log_every == 0:
             print(f"[train] step {trainer.step}/{trainer.total_steps} loss {loss:.4f} "
                   f"lr {trainer.opt.lr_now:.3g}", flush=True)
         if ckpointer.should_save():
             ckpointer.save()
+    pbar.close()
     ckpointer.save(force=True)  # final checkpoint at end of run
     if sw is not None:
         sw.finish()
