@@ -196,14 +196,32 @@ def real_loop(cfg: dict, trainer, args):
     idx_dir = args.index_dir or xcfg.get("index_dir", "out/index")
     nl_ratio = xcfg.get("nl_ratio", os.environ.get("NL_RATIO"))
     nl_e621 = xcfg.get("nl_e621_ratio", os.environ.get("NL_E621_RATIO"))
-    ds = BucketMixtureStream(idx_dir,
-                             sfw_target=xcfg.get("sfw_target", 3_000_000),
-                             nsfw_target=xcfg.get("nsfw_target", 2_500_000),
-                             max_side=xcfg.get("max_side", 1024),
-                             max_pixels=xcfg.get("max_pixels", 1024 * 1024),
-                             seed=xcfg.get("seed", 0),
-                             nl_ratio=(float(nl_ratio) if nl_ratio is not None else None),
-                             nl_e621_ratio=(float(nl_e621) if nl_e621 is not None else None))
+    # LIVE_INDEX=1: index built in RAM concurrently with training, zero disk.
+    # essence NL captions come straight from tar triples (no 40GB index).
+    if os.environ.get("LIVE_INDEX") == "1":
+        from yunhui_anime.data.live_stream import LiveTrainingStream
+        ds = LiveTrainingStream(
+            sources=("danbooru2026", "gelbooru2026"),
+            targets={"sfw": xcfg.get("sfw_target", 3_000_000),
+                     "nsfw": xcfg.get("nsfw_target", 2_500_000)},
+            nl_ratio=float(nl_ratio) if nl_ratio is not None else 0.35,
+            nl_e621_ratio=float(nl_e621) if nl_e621 is not None else 0.15,
+            include_essence=(os.environ.get("INCLUDE_ESSENCE", "1") == "1"),
+            max_side=xcfg.get("max_side", 1024),
+            max_pixels=xcfg.get("max_pixels", 1024 * 1024),
+            seed=xcfg.get("seed", 0))
+        ds.start()
+        print(f"[live-stream] zero-disk index+training; targets={ds.targets} "
+              f"nl_ratio={ds.nl_ratio} nl_e621_ratio={ds.nl_e621_ratio}", flush=True)
+    else:
+        ds = BucketMixtureStream(idx_dir,
+                                 sfw_target=xcfg.get("sfw_target", 3_000_000),
+                                 nsfw_target=xcfg.get("nsfw_target", 2_500_000),
+                                 max_side=xcfg.get("max_side", 1024),
+                                 max_pixels=xcfg.get("max_pixels", 1024 * 1024),
+                                 seed=xcfg.get("seed", 0),
+                                 nl_ratio=(float(nl_ratio) if nl_ratio is not None else None),
+                                 nl_e621_ratio=(float(nl_e621) if nl_e621 is not None else None))
     coll = Collator(tokenizer=trainer.text_encoder.tokenizer,
                     max_length=xcfg.get("text_max_length", 64))
     it = iter(ds)

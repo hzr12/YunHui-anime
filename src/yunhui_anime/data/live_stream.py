@@ -1,0 +1,290 @@
+"""Zero-disk live training stream: index + captions computed concurrently with training.
+
+Combines:
+  * LiveIndex: background HTTP Range parquet scan builds (id, bucket, rating) in RAM;
+    captions are fetched lazily per row group with an LRU cache.  Zero disk.
+  * BucketMixtureStream mixing semantics (strict per-sample 35% NL + 15% e621 inside NL)
+    via a shared helper.
+  * Essence natural-language captions read directly from tar triples (<md5>.png +
+    <md5>.json + <md5>.txt) encountered in the same streaming pass -- NO index needed.
+
+Usage:
+    stream = LiveTrainingStream(sources=("danbooru2026", "gelbooru2026"),
+                                targets={"sfw": 3_000_000, "nsfw": 2_500_000},
+                                nl_ratio=0.35, nl_e621_ratio=0.15,
+                                include_essence=True)
+    stream.start()
+    for sample in stream:  # starts immediately while the index is still building
+        ...
+"""
+from __future__ import annotations
+
+import io
+import math
+import os
+import tarfile
+from pathlib import Path
+
+import requests
+
+from .captions import tags_to_caption
+from .live_index import LiveIndex, MIRROR
+from .registry import has_minor_tag
+from .streaming import ESSENCE_REPO, _resize_pil
+
+
+class LiveTrainingStream:
+    """Iterable yielding {"image": PIL, "caption": str, "bucket": str, "source": str}.
+
+    Zero disk: nothing is written; the live index lives in RAM (55MB for 11.7M ids,
+    caption LRU ~84MB for 4 row groups), and tar shards are streamed over HTTP.
+    """
+
+    def __init__(self, sources=("danbooru2026", "gelbooru2026"),
+                 targets: dict | None = None, nl_ratio: float = 0.35,
+                 nl_e621_ratio: float = 0.15, include_essence: bool = True,
+                 max_side: int = 1024, max_pixels: int = 1024 * 1024,
+                 seed: int = 0, max_steps: int | None = None,
+                 caption_cache_rgs: int = 4):
+        self.sources = list(sources)
+        self.targets = targets or {"sfw": 3_000_000, "nsfw": 2_500_000}
+        self.nl_ratio = max(0.0, min(1.0, float(nl_ratio)))
+        self.nl_e621_ratio = max(0.0, min(1.0, float(nl_e621_ratio)))
+        self.include_essence = include_essence
+        self.max_side = max_side
+        self.max_pixels = max_pixels
+        self.seed = seed
+        self.max_steps = max_steps
+        self.index = LiveIndex(sources=self.sources, buckets=self.targets,
+                               caption_cache_rgs=caption_cache_rgs)
+        self._session = requests.Session()
+        self._session.verify = False
+        self._started = False
+
+    def start(self):
+        if not self._started:
+            self.index.start()
+            self._started = True
+
+    # ------------------------------------------------------------------
+    def _tag_shard_url(self, src: str, shard: int) -> str:
+        repo = "nyanko-devs/danbooru2026" if src == "danbooru2026" else "nyanko-devs/gelbooru2026"
+        return f"{MIRROR}/datasets/{repo}/resolve/main/original/data-{shard:04d}.tar"
+
+    def _essence_shard_url(self, shard: int) -> str:
+        return f"{MIRROR}/datasets/{ESSENCE_REPO}/resolve/main/train-{shard:06d}.tar"
+
+    def _get_stream(self, url: str):
+        r = self._session.get(url, stream=True, timeout=120)
+        r.raise_for_status()
+        it = r.iter_content(1 << 20)
+        buf = b""
+
+        class S(io.RawIOBase):
+            def readable(self):
+                return True
+
+            def read(self, n=-1):
+                nonlocal buf
+                if n is None or n < 0:
+                    chunks = [buf]
+                    buf = b""
+                    for c in it:
+                        chunks.append(c)
+                    return b"".join(chunks)
+                while len(buf) < n:
+                    try:
+                        buf += next(it)
+                    except StopIteration:
+                        break
+                out, buf = buf[:n], buf[n:]
+                return out
+        return S()
+
+    def _decode_img(self, data: bytes):
+        from PIL import Image
+        try:
+            img = Image.open(io.BytesIO(data))
+            img.load()
+        except Exception:
+            return None
+        return _resize_pil(img, self.max_side, self.max_pixels)
+
+    # ------------------------------------------------------------------
+    def _tag_samples(self):
+        """Yield samples from tag-source tar shards, using LiveIndex for ids/buckets."""
+        for src in self.sources:
+            for shard in range(1000):
+                want = {i: (b, r) for i, b, r in
+                        self.index.entries_for_source_shard(src, shard)}
+                if not want:
+                    # index hasn't reached this shard yet; wait briefly for background scan
+                    self.index.wait_ready(timeout=2)
+                    want = {i: (b, r) for i, b, r in
+                            self.index.entries_for_source_shard(src, shard)}
+                    if not want:
+                        continue
+                url = self._tag_shard_url(src, shard)
+                try:
+                    with tarfile.open(fileobj=self._get_stream(url), mode="r|") as tf:
+                        for m in tf:
+                            if not m.isfile():
+                                continue
+                            name = m.name.rsplit("/", 1)[-1]
+                            if not name.endswith(".webp"):
+                                continue
+                            try:
+                                iid = int(name[:-5])
+                            except ValueError:
+                                continue
+                            if iid not in want:
+                                continue
+                            bucket, rating = want[iid]
+                            f = tf.extractfile(m)
+                            if f is None:
+                                continue
+                            img = self._decode_img(f.read())
+                            if img is None:
+                                continue
+                            caption = self.index.caption(iid)
+                            if caption is None:
+                                continue
+                            yield {"image": img, "caption": caption,
+                                   "bucket": bucket, "source": src, "id": iid}
+                except Exception as e:  # noqa: BLE001
+                    print(f"[live-stream] {src}/{shard} failed: {type(e).__name__}: {str(e)[:100]}")
+
+    def _essence_samples(self):
+        """Yield NL samples directly from essence tar triples -- no index file needed."""
+        for shard in range(48):
+            url = self._essence_shard_url(shard)
+            try:
+                with tarfile.open(fileobj=self._get_stream(url), mode="r|") as tf:
+                    pending: dict[str, dict] = {}
+                    for m in tf:
+                        if not m.isfile():
+                            continue
+                        name = m.name.rsplit("/", 1)[-1]
+                        stem, ext = name.rsplit(".", 1) if "." in name else (name, "")
+                        ext = ext.lower()
+                        if ext in ("png", "jpg", "jpeg", "webp"):
+                            f = tf.extractfile(m)
+                            pending.setdefault(stem, {})["img"] = f.read() if f else None
+                        elif ext == "json":
+                            f = tf.extractfile(m)
+                            if f:
+                                import json as _json
+                                try:
+                                    pending.setdefault(stem, {})["json"] = _json.loads(
+                                        f.read().decode("utf-8", "ignore"))
+                                except Exception:
+                                    pass
+                        elif ext == "txt":
+                            f = tf.extractfile(m)
+                            pending.setdefault(stem, {})["txt"] = (
+                                f.read().decode("utf-8", "ignore") if f else None)
+                        # once a triple is complete, emit it
+                        d = pending.get(stem)
+                        if d and d.get("img") is not None and (d.get("json") or d.get("txt")):
+                            pending.pop(stem)
+                            j = d.get("json") or {}
+                            raw_tags = j.get("tags") or ""
+                            if has_minor_tag(raw_tags.split() if isinstance(raw_tags, str) else raw_tags):
+                                continue
+                            cap = (j.get("caption") or d.get("txt") or "").strip()
+                            if not cap:
+                                cap = tags_to_caption(raw_tags, j.get("rating"))
+                            img = self._decode_img(d["img"])
+                            if img is None:
+                                continue
+                            is_e621 = (j.get("source") or "").lower() == "e621"
+                            pool = "booru-essence-2026-e621" if is_e621 else "booru-essence-2026"
+                            yield {"image": img, "caption": cap, "bucket": "sfw",
+                                   "source": pool, "id": stem, "rating": j.get("rating")}
+            except Exception as e:  # noqa: BLE001
+                print(f"[live-stream] essence/{shard} failed: {type(e).__name__}: {str(e)[:100]}")
+
+    # ------------------------------------------------------------------
+    def __iter__(self):
+        self.start()
+        nl_ratio = self.nl_ratio if self.include_essence else 0.0
+        nl_e621_ratio = self.nl_e621_ratio
+        nl_available = nl_ratio > 0 and self.include_essence
+
+        sample_index = 0
+        nl_index = 0
+
+        def _nl_due(k):
+            return int((k + 1) * nl_ratio) > int(k * nl_ratio)
+
+        def _e621_due(j):
+            return nl_e621_ratio > 0 and int((j + 1) * nl_e621_ratio) > int(j * nl_e621_ratio)
+
+        essence_iter = self._essence_samples() if nl_available else iter(())
+        essence_exhausted = not nl_available
+        e621_buffer = []
+        non_e621_buffer = []
+
+        def _next_nl():
+            """Next NL sample with strict e621 sub-ratio (buffers to reorder)."""
+            nonlocal essence_exhausted, nl_index
+            want_e621 = _e621_due(nl_index)
+            if want_e621:
+                while not e621_buffer and not essence_exhausted:
+                    try:
+                        s = next(essence_iter)
+                    except StopIteration:
+                        essence_exhausted = True
+                        break
+                    if s["source"] == "booru-essence-2026-e621":
+                        e621_buffer.append(s)
+                    else:
+                        non_e621_buffer.append(s)
+                if e621_buffer:
+                    nl_index += 1
+                    return e621_buffer.pop(0)
+                # no e621 left -> fall back to non-e621 NL
+                while not non_e621_buffer and not essence_exhausted:
+                    try:
+                        s = next(essence_iter)
+                    except StopIteration:
+                        essence_exhausted = True
+                        break
+                    if s["source"] == "booru-essence-2026-e621":
+                        e621_buffer.append(s)
+                    else:
+                        non_e621_buffer.append(s)
+                if non_e621_buffer:
+                    nl_index += 1
+                    return non_e621_buffer.pop(0)
+                return None
+            else:
+                while not non_e621_buffer and not essence_exhausted:
+                    try:
+                        s = next(essence_iter)
+                    except StopIteration:
+                        essence_exhausted = True
+                        break
+                    if s["source"] == "booru-essence-2026-e621":
+                        e621_buffer.append(s)
+                    else:
+                        non_e621_buffer.append(s)
+                if non_e621_buffer:
+                    nl_index += 1
+                    return non_e621_buffer.pop(0)
+                if e621_buffer:
+                    nl_index += 1
+                    return e621_buffer.pop(0)
+                return None
+
+        for s in self._tag_samples():
+            if self.max_steps and sample_index >= self.max_steps:
+                return
+            if nl_available and _nl_due(sample_index):
+                nl = _next_nl()
+                if nl is not None:
+                    sample_index += 1
+                    yield nl
+                    continue
+            sample_index += 1
+            yield s
