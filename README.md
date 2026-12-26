@@ -46,7 +46,7 @@ export YH_CLOUD_REPO=<user>/YunHui-anime
 ./run.sh                                  # full pipeline (probe -> assets -> train -> auto cloud ckpt)
 ./run.sh --smoke                          # CPU smoke, no downloads
 ./run.sh --probe-only                     # GPU/SDPA/Muon/bf16 probe only
-./run.sh --steps 5000 --publish           # short run, then export safetensors + Q8_0 + Q4_K_M GGUF to ModelScope
+./run.sh --steps 5000 --publish           # short run, then export safetensors + Q4_K_M GGUF (Q8_0 optional via `--quants`) to ModelScope
 ```
 
 `run.sh` defaults: `LIVE_INDEX=1` (zero-disk concurrent index), `DATA_SOURCE=modelscope`
@@ -122,7 +122,7 @@ ModelScope model repo (the default cloud target):
 ```bash
 export MODELSCOPE_TOKEN=ms_xxx       # from https://modelscope.cn/my/myaccesstoken
 python tools/export_comfy.py --ckpt out/run/ckpt-1000 --out out/exports/v0.1 --version 0.1
-python tools/export_gguf.py --ckpt out/run/ckpt-1000 --out out/exports/v0.1/YunHui-anime-v0.1-Q8_0.gguf --quant q8_0
+python tools/export_gguf.py --ckpt out/run/ckpt-1000 --out out/exports/v0.1/YunHui-anime-v0.1-Q4_K_M.gguf --quant q4_k_m
 python tools/publish_modelscope.py --repo <user>/YunHui-anime --dir out/exports/v0.1
 ```
 

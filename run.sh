@@ -31,7 +31,7 @@ PUBLISH=0
 PROBE_ONLY=0
 SMOKE=0
 VERSION="0.1"
-QUANTS=("q8_0" "q4_k_m")   # publish both Q8_0 (gated quality) and Q4_K_M (non-commercial sample)
+QUANTS=("q4_k_m")          # default: Q4_K_M only; add q8_0 via --quants q4_k_m,q8_0
 
 export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
 export LIVE_INDEX="${LIVE_INDEX:-1}"
@@ -54,7 +54,7 @@ while [[ $# -gt 0 ]]; do
     --probe-only) PROBE_ONLY=1; shift ;;
     --smoke)      SMOKE=1; shift ;;
     --version)    VERSION="$2"; shift 2 ;;
-    --quants)     IFS="," read -r -a QUANTS <<< "$2"; shift 2 ;;
+    --quants)     IFS="," read -r -a QUANTS <<< "$2"; shift 2 ;;   # e.g. --quants q4_k_m,q8_0
     -h|--help)    sed -n '2,30p' "$0"; exit 0 ;;
     *)            die "unknown argument: $1 (use --help)" ;;
   esac
@@ -131,7 +131,7 @@ if [[ "$PUBLISH" == "1" ]]; then
   [[ -n "$LATEST" ]] || die "no checkpoint found under out/ for export"
   EXPORT_DIR="out/exports/v${VERSION}"
   mkdir -p "$EXPORT_DIR"
-  log "Exporting $LATEST -> $EXPORT_DIR (safetensors + Q8_0 + Q4_K_M GGUF)"
+  log "Exporting $LATEST -> $EXPORT_DIR (safetensors + Q4_K_M GGUF; Q8_0 optional)"
   python tools/export_comfy.py --ckpt "$LATEST" --out "$EXPORT_DIR" --version "$VERSION"
   for Q in "${QUANTS[@]}"; do
     QNAME="$Q"; [[ "$Q" == "q4_k_m" ]] && QNAME="Q4_K_M"
