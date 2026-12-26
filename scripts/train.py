@@ -176,7 +176,19 @@ def _resolve_resume(args, trainer):
         local = Path(trainer.out_dir) / f"ckpt-{step}"
         if not (local / "model.safetensors").exists():
             print(f"[resume] downloading ckpt-{step} from {repo}...", flush=True)
-            store.download_folder(f"ckpts/ckpt-{step}", local.parent)
+            # snapshot_download mirrors the repo path: <tmp>/ckpts/ckpt-<step>/...
+            tmp_dl = Path(trainer.out_dir) / "_resume_dl"
+            store.download_folder(f"ckpts/ckpt-{step}", tmp_dl)
+            src = tmp_dl / "ckpts" / f"ckpt-{step}"
+            if src.exists():
+                local.parent.mkdir(parents=True, exist_ok=True)
+                if local.exists():
+                    import shutil
+                    shutil.rmtree(local)
+                shutil.move(str(src), str(local))
+                # clean empty temp tree
+                import shutil as _sh
+                _sh.rmtree(tmp_dl, ignore_errors=True)
         from yunhui_anime.train.checkpoint import verify_checkpoint
         ok, bad = verify_checkpoint(local)
         if not ok:

@@ -95,12 +95,18 @@ class ModelScopeStore:
             r = requests.get(url, headers=self._auth_headers(), timeout=30, verify=False)
             if r.status_code == 200:
                 body = r.json()
-                # response may be JSON dict or raw string depending on endpoint
-                data = body.get("Data") if isinstance(body, dict) else body
-                if isinstance(data, str):
-                    return json.loads(data)
-                if isinstance(data, dict):
-                    return data.get("content") or data
+                # ModelScope's /repo?FilePath= returns the raw file content directly;
+                # handle the {"Code":200,"Data":...} envelope too for compatibility.
+                if isinstance(body, dict) and "Code" in body and "Data" in body:
+                    data = body["Data"]
+                    if isinstance(data, str):
+                        return json.loads(data)
+                    if isinstance(data, dict):
+                        return data.get("content") or data
+                if isinstance(body, str):
+                    return json.loads(body)
+                if isinstance(body, dict) and "step" in body:
+                    return body
             print(f"[ModelScopeStore] read_latest HTTP {r.status_code}: {r.text[:120]}")
         except Exception as e:
             print(f"[ModelScopeStore] read_latest failed: {type(e).__name__}: {e}")
