@@ -98,10 +98,12 @@ def test_nl_e621_sub_ratio(fake_streamer, tmp_path):
     fake_streamer["https://hf-mirror.com/datasets/RicemanT/booru-essence-2026-tars/resolve/main/train-000000.tar"] = \
         _tar_bytes([(f"nl_{i}.png", _make_image(fmt="PNG")) for i in range(3)])
 
+    # queue visits only the danbooru-NL shard; e621 samples appear solely through
+    # the nl_e621_ratio substitution inside the NL branch
     ds = BucketMixtureStream(tmp_path, sfw_target=0, nsfw_target=0,
                              max_side=512, max_pixels=512 * 512,
                              seed=3, nl_ratio=1.0, nl_e621_ratio=0.15,
-                             shard_queue=[("booru-essence-2026", 0), ("booru-essence-2026-e621", 0)] * 40)
+                             shard_queue=[("booru-essence-2026", 0)] * 60)
     ds._selection = {
         "danbooru2026": {i: ("sfw", f"tag caption {i}") for i in (0, 1000, 2000)},
         "booru-essence-2026": {f"nl_{i}": ("sfw", f"danbooru NL {i}") for i in range(3)},

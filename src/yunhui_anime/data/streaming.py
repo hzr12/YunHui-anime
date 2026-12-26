@@ -217,7 +217,7 @@ class StreamingTarShards:
         self.s.verify = False
 
     def shard_url(self, source: str, shard: int) -> str:
-        if source == "booru-essence-2026":
+        if source in ("booru-essence-2026", "booru-essence-2026-e621"):
             return (f"{self.base}/datasets/{ESSENCE_REPO}/resolve/main/train-{shard:06d}.tar")
         if self.endpoint == "modelscope":
             repo_id = MS_REPOS.get(source)

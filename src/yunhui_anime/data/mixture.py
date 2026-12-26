@@ -102,119 +102,132 @@ class BucketMixtureStream(IterableDataset):
         return 0.15 if n_e621 > 0 else 0.0
 
     def __iter__(self):
+        """Strict per-sample mixing via a global sample counter.
+
+        The k-th yielded sample (0-indexed) is natural language iff
+            floor((k+1) * nl_ratio) > floor(k * nl_ratio)
+        which yields exactly floor(N * nl_ratio) NL samples over N samples --
+        deterministic, independent of shard/visit structure, no RNG variance.
+
+        Within the NL samples, the e621 sub-pool is drawn with the same strict
+        counter technique at nl_e621_ratio (counted over NL samples only).
+        """
         from io import BytesIO
         import random as _random
         sel = self.selection()
         streamer = StreamingTarShards()
-        step = 0
-        seen = 0
         rng = _random.Random(self.seed)
         nl_ratio = self._resolve_nl_ratio()
         nl_e621_ratio = self._resolve_nl_e621_ratio()
         essence_ids = set(sel.get("booru-essence-2026", {}).keys())
         e621_ids = set(sel.get("booru-essence-2026-e621", {}).keys())
-        tag_ids = {src: set(ids.keys()) for src, ids in sel.items()
-                   if src not in ("booru-essence-2026", "booru-essence-2026-e621")}
+        nl_available = bool(essence_ids or e621_ids) and nl_ratio > 0
+
+        sample_index = 0   # total samples yielded
+        nl_index = 0       # NL samples yielded (for e621 sub-ratio)
+
+        def _nl_due(k: int) -> bool:
+            return int((k + 1) * nl_ratio) > int(k * nl_ratio)
+
+        def _e621_due(j: int) -> bool:
+            return nl_e621_ratio > 0 and int((j + 1) * nl_e621_ratio) > int(j * nl_e621_ratio)
+
+        def _pick_nl_pool():
+            if e621_ids and _e621_due(nl_index):
+                return "booru-essence-2026-e621"
+            return "booru-essence-2026"
+
+        def _fetch_nl(pool: str, hint_shard: int):
+            """Fetch one image+caption from the essence pool (round-robin shards)."""
+            want = sel.get(pool) or {}
+            if not want:
+                return None
+            try:
+                from .streaming import _HTTPStream
+                import tarfile as _tf
+                url = streamer.shard_url(pool, hint_shard % 48)
+                stream = _HTTPStream(url, streamer.s)
+                with _tf.open(fileobj=stream, mode="r|") as tf:
+                    for m in tf:
+                        if not m.isfile():
+                            continue
+                        name = m.name
+                        if not (name.endswith(".png") or name.endswith(".jpg")
+                                or name.endswith(".jpeg")):
+                            continue
+                        stem = name.rsplit("/", 1)[-1].rsplit(".", 1)[0]
+                        if stem not in want:
+                            continue
+                        f = tf.extractfile(m)
+                        if f is None:
+                            continue
+                        data = f.read()
+                        from PIL import Image
+                        try:
+                            img = Image.open(BytesIO(data))
+                            img.load()
+                        except Exception:
+                            continue
+                        img = _resize_pil(img, self.max_side, self.max_pixels)
+                        if img is None:
+                            continue
+                        bucket, caption = want[stem]
+                        return {"image": img, "caption": caption, "bucket": bucket,
+                                "id": stem, "source": pool, "shard": hint_shard % 48}
+            except Exception as e:
+                print(f"[mixture] NL fetch {pool} failed: {type(e).__name__}: {e}")
+            return None
+
+        def _emit_nl(hint_shard: int):
+            nonlocal sample_index, nl_index
+            pool = _pick_nl_pool()
+            sample = _fetch_nl(pool, hint_shard)
+            if sample is None:
+                return False
+            sample_index += 1
+            nl_index += 1
+            yield sample
+
         for src, shard in self._shards():
-            # when drawing NL samples, skip tag-shard iteration entirely for this shard
-            if nl_ratio > 0 and rng.random() < nl_ratio and (essence_ids or e621_ids):
-                # within the NL pool, e621 content is drawn at nl_e621_ratio
-                use_e621 = bool(e621_ids) and rng.random() < nl_e621_ratio
-                pool = "booru-essence-2026-e621" if use_e621 else "booru-essence-2026"
-                # serve one NL sample from essence (round-robin over its shards)
-                shard_list = [s for s in range(48)]
-                target_shard = shard_list[shard % 48]
-                want = {i: v for i, v in sel[pool].items()}
-                try:
-                    from .streaming import _HTTPStream
-                    import tarfile as _tf
-                    url = streamer.shard_url("booru-essence-2026", target_shard)
-                    stream = _HTTPStream(url, streamer.s)
-                    with _tf.open(fileobj=stream, mode="r|") as tf:
-                        for m in tf:
-                            if not m.isfile():
-                                continue
-                            name = m.name
-                            if not (name.endswith(".png") or name.endswith(".jpg") or name.endswith(".jpeg")):
-                                continue
-                            stem = name.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-                            if stem not in want:
-                                continue
-                            f = tf.extractfile(m)
-                            if f is None:
-                                continue
-                            data = f.read()
-                            from PIL import Image
-                            try:
-                                img = Image.open(BytesIO(data))
-                                img.load()
-                            except Exception:
-                                continue
-                            img = _resize_pil(img, self.max_side, self.max_pixels)
-                            if img is None:
-                                continue
-                            bucket, caption = want[stem]
-                            yield {"image": img, "caption": caption, "bucket": bucket,
-                                   "id": stem, "source": pool, "shard": target_shard}
-                            step += 1
-                            seen += 1
-                            if self.max_steps and step >= self.max_steps:
-                                return
-                except Exception as e:
-                    print(f"[mixture] NL essence shard {target_shard} failed: {type(e).__name__}: {e}")
+            is_essence_pool = src in ("booru-essence-2026", "booru-essence-2026-e621")
+            if is_essence_pool:
+                # essence shards are only a source for NL samples. Serve at most the
+                # number of NL slots due at visit entry (bounded, no infinite loop).
+                k0 = sample_index
+                due_at_entry = int((k0 + 1) * nl_ratio) - int(k0 * nl_ratio) if nl_available else 0
+                # plus all future due slots within this visit's capacity
+                served = 0
+                while nl_available and served < 64 and _nl_due(sample_index):
+                    emitted = False
+                    for sample in _emit_nl(shard):
+                        emitted = True
+                        yield sample
+                        served += 1
+                    if not emitted:
+                        break
+                    if self.max_steps and sample_index >= self.max_steps:
+                        return
                 continue
-            if src in ("booru-essence-2026", "booru-essence-2026-e621"):
-                continue  # essence pools are served only through the NL branch
+
             wanted = sel.get(src) or {}
             if not wanted:
                 continue
-            # only ids that live in this shard (numeric ids use id % 1000 == shard;
-            # essence md5 ids are pre-grouped per shard, no filter needed)
-            if src == "booru-essence-2026":
-                want = wanted
-            else:
-                want = {i: v for i, v in wanted.items() if i % 1000 == shard}
+            want = {i: v for i, v in wanted.items() if i % 1000 == shard}
             if not want:
                 continue
             try:
-                if src == "booru-essence-2026":
-                    # members are named <md5>.png/.json/.txt; iterate raw members
-                    from .streaming import _HTTPStream
-                    url = streamer.shard_url(src, shard)
-                    stream = _HTTPStream(url, streamer.s)
-                    import tarfile as _tf
-                    with _tf.open(fileobj=stream, mode="r|") as tf:
-                        for m in tf:
-                            if not m.isfile():
-                                continue
-                            name = m.name
-                            if not (name.endswith(".png") or name.endswith(".jpg") or name.endswith(".jpeg")):
-                                continue
-                            stem = name.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-                            if stem not in want:
-                                continue
-                            f = tf.extractfile(m)
-                            if f is None:
-                                continue
-                            data = f.read()
-                            from PIL import Image
-                            try:
-                                img = Image.open(BytesIO(data))
-                                img.load()
-                            except Exception:
-                                continue
-                            img = _resize_pil(img, self.max_side, self.max_pixels)
-                            if img is None:
-                                continue
-                            bucket, caption = want[stem]
-                            yield {"image": img, "caption": caption, "bucket": bucket,
-                                   "id": stem, "source": src, "shard": shard}
-                            step += 1
-                            seen += 1
-                            if self.max_steps and step >= self.max_steps:
-                                return
-                    continue
                 for iid, data in streamer.iter_shard(src, shard, want_ids=set(want.keys())):
+                    if self.max_steps and sample_index >= self.max_steps:
+                        return
+                    # strict counter decides NL vs tag for THIS sample slot
+                    if nl_available and _nl_due(sample_index):
+                        emitted = False
+                        for sample in _emit_nl(shard):
+                            emitted = True
+                            yield sample
+                        if emitted:
+                            continue
+                        # NL fetch failed -> fall through to tag sample
                     from PIL import Image
                     try:
                         img = Image.open(BytesIO(data))
@@ -225,12 +238,9 @@ class BucketMixtureStream(IterableDataset):
                     if img is None:
                         continue
                     bucket, caption = want[iid]
+                    sample_index += 1
                     yield {"image": img, "caption": caption, "bucket": bucket, "id": iid,
                            "source": src, "shard": shard}
-                    step += 1
-                    seen += 1
-                    if self.max_steps and step >= self.max_steps:
-                        return
             except Exception as e:
                 print(f"[mixture] shard {src}/{shard} failed: {type(e).__name__}: {e}")
                 continue
