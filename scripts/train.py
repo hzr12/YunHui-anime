@@ -194,12 +194,16 @@ def real_loop(cfg: dict, trainer, args):
 
     xcfg = cfg.get("data", {})
     idx_dir = args.index_dir or xcfg.get("index_dir", "out/index")
+    nl_ratio = xcfg.get("nl_ratio", os.environ.get("NL_RATIO"))
+    nl_e621 = xcfg.get("nl_e621_ratio", os.environ.get("NL_E621_RATIO"))
     ds = BucketMixtureStream(idx_dir,
                              sfw_target=xcfg.get("sfw_target", 3_000_000),
                              nsfw_target=xcfg.get("nsfw_target", 2_500_000),
                              max_side=xcfg.get("max_side", 1024),
                              max_pixels=xcfg.get("max_pixels", 1024 * 1024),
-                             seed=xcfg.get("seed", 0))
+                             seed=xcfg.get("seed", 0),
+                             nl_ratio=(float(nl_ratio) if nl_ratio is not None else None),
+                             nl_e621_ratio=(float(nl_e621) if nl_e621 is not None else None))
     coll = Collator(tokenizer=trainer.text_encoder.tokenizer,
                     max_length=xcfg.get("text_max_length", 64))
     it = iter(ds)
