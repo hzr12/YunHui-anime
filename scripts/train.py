@@ -2,7 +2,7 @@
 
 Usage (cloud, AMD W7900D):
     export HF_ENDPOINT=https://hf-mirror.com        # public assets (datasets, Spark, VAE)
-    export HF_TOKEN=hf_xxx                            # gated datasets only (direct HF)
+    export HF_TOKEN=hf_xxx                            # optional; only if you access HF gated repos locally
     export MODELSCOPE_TOKEN=ms_xxx                    # upload ckpts & exported models
     export YH_CLOUD_REPO=<username>/YunHui-anime       # ModelScope model repo
     python scripts/train.py --config configs/stage1_256.yaml

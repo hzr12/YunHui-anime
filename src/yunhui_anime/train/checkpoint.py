@@ -9,10 +9,10 @@ Layout (one resume point, ~9.7 GB):
       trainer_state.json         step/epoch/lr/rng/data_cursor/config_hash
       meta.json                  per-file sha256
 
-Remote store: Hugging Face repo via hf-mirror (user provided HF token; HF_ENDPOINT
-must be https://hf-mirror.com).  NOTE: hf-mirror may not support hub write APIs
-(the official mirror typically proxies reads only) — if upload fails, fall back to
-`huggingface.co` direct only if reachable, or use a local_dir mount.
+Remote store: Hugging Face repo via HF_ENDPOINT (e.g. https://hf-mirror.com).
+NOTE: hf-mirror does not proxy authenticated write APIs.  On mirror-only cloud
+hosts use ModelScopeStore for checkpoint/model uploads instead (default backend
+in scripts/train.py).
 """
 from __future__ import annotations
 
@@ -134,10 +134,9 @@ class HubStore:
         self.repo_type = repo_type
         self.token = token or os.environ.get("HF_TOKEN")
         self.endpoint = endpoint or os.environ.get("HF_ENDPOINT")
-        # hf-mirror does not proxy authenticated write APIs; uploads must go direct
-        self.upload_endpoint = (upload_endpoint or os.environ.get("HF_UPLOAD_ENDPOINT")
-                                or ("https://huggingface.co" if self.endpoint
-                                    and "hf-mirror" in self.endpoint else self.endpoint))
+        # On cloud hosts that cannot reach huggingface.co, keep uploads on HF_ENDPOINT
+        # too (typically hf-mirror).  Set HF_UPLOAD_ENDPOINT explicitly only if needed.
+        self.upload_endpoint = upload_endpoint or os.environ.get("HF_UPLOAD_ENDPOINT") or self.endpoint
         self.revision = revision
 
     def _api(self):
