@@ -23,9 +23,21 @@ def patch_spark_for_transformers5(module) -> bool:
     kwargs) makes the *unchanged* official Spark code run on 5.x. We verified
     this on transformers 5.22.2 with a tiny Spark2_5Model forward (CPU).
 
+    Additionally, transformers 5.x `get_expanded_tied_weights_keys` expects
+    `_tied_weights_keys` to be a dict mapping target->source, while the official
+    Spark class declares `_tied_weights_keys = ["lm_head.weight"]` (list, 4.x
+    style).  Convert it to {"lm_head.weight": "model.embedding.weight"}
+    (only when tie_word_embeddings=True would it matter; Spark's config has
+    tie_word_embeddings=False, but post_init still calls the function).
+
     Returns True when the shim was applicable (i.e. 5.x semantics detected).
     """
     import inspect
+    # 1) _tied_weights_keys list -> dict (patch class before instantiation)
+    for cls in vars(module).values():
+        if isinstance(cls, type) and isinstance(getattr(cls, "_tied_weights_keys", None), (list, tuple)):
+            cls._tied_weights_keys = {k: "model.embedding.weight" for k in cls._tied_weights_keys}
+
     c = getattr(module, "create_causal_mask", None)
     s = getattr(module, "create_sliding_window_causal_mask", None)
     if c is None or s is None:
@@ -62,6 +74,15 @@ class SparkHFBackend(nn.Module):
             use_fast=True, local_files_only=False)
         if self.tokenizer.pad_token_id is None:
             self.tokenizer.pad_token = self.tokenizer.eos_token
+        # Apply the transformers 5.x shim BEFORE from_pretrained instantiates the class:
+        # _tied_weights_keys list->dict patch must happen in module dict before post_init.
+        from transformers import AutoConfig
+        import sys as _sys
+        cfg = AutoConfig.from_pretrained(model_id, revision=revision, trust_remote_code=True)
+        self.used_tf5_shim = False
+        for mod_name, mod in list(_sys.modules.items()):
+            if "modeling_spark" in mod_name and hasattr(mod, "create_causal_mask"):
+                self.used_tf5_shim = patch_spark_for_transformers5(mod) or self.used_tf5_shim
         self.model = AutoModelForCausalLM.from_pretrained(
             model_id, revision=revision, trust_remote_code=True,
             torch_dtype=dtype, device_map=None, low_cpu_mem_usage=True,
@@ -70,10 +91,6 @@ class SparkHFBackend(nn.Module):
         self.model.eval()
         self.model.requires_grad_(False)
         self.hidden_size = int(self.model.config.hidden_size)
-        # transformers 5.x compatibility (official Spark code was written for 4.57.1)
-        import sys as _sys
-        mod = _sys.modules.get(type(self.model).__module__)
-        self.used_tf5_shim = bool(mod is not None and patch_spark_for_transformers5(mod))
 
     # ------------------------------------------------------------------
     @torch.no_grad()

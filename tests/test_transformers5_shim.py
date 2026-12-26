@@ -76,3 +76,19 @@ def test_shim_noop_on_transformers_4():
     ms = importlib.import_module("spark_pkg.modeling_spark")
     from yunhui_anime.text.spark_hf import patch_spark_for_transformers5
     assert patch_spark_for_transformers5(ms) is False
+
+
+def test_shim_fixes_tied_weights_keys_type():
+    """transformers 5.x post_init calls get_expanded_tied_weights_keys which expects a dict."""
+    import importlib
+    ms = importlib.import_module("spark_pkg.modeling_spark")
+    from yunhui_anime.text.spark_hf import patch_spark_for_transformers5
+    patch_spark_for_transformers5(ms)
+    tk = ms.Spark2_5ForCausalLM._tied_weights_keys
+    assert isinstance(tk, dict), f"expected dict, got {type(tk)}"
+    assert "lm_head.weight" in tk
+    cfgd = torch.load(CFG, weights_only=False)
+    cfg = ms.Spark2_5Config(**{k: v for k, v in cfgd["config"].items() if k not in ("model_type",)})
+    cfg.tie_word_embeddings = True  # force the get_expanded_tied_weights_keys path
+    m = ms.Spark2_5ForCausalLM(cfg)
+    assert m(input_ids=cfgd["ids"]).logits.shape[0] == cfgd["ids"].shape[0]
