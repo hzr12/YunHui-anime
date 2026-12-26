@@ -22,8 +22,16 @@ from pathlib import Path
 from .registry import has_minor_tag
 from .streaming import DANBOORU_REPO, GELBOORU_REPO, HTTPRangeFile, MIRROR
 
-_DAN_URL = f"{MIRROR}/datasets/{DANBOORU_REPO}/resolve/main/metadata/posts-snapshot.parquet"
-_GEL_URL = f"{MIRROR}/datasets/{GELBOORU_REPO}/resolve/main/metadata/posts.parquet"
+def _dan_url() -> str:
+    if os.environ.get("DATA_SOURCE", "hf").lower() == "modelscope":
+        return (f"{os.environ.get('MODELSCOPE_ENDPOINT', 'https://modelscope.cn')}"
+                f"/api/v1/datasets/mirror013/danbooru2026/repo"
+                f"?Revision=master&FilePath=metadata/posts-snapshot.parquet")
+    return f"{MIRROR}/datasets/{DANBOORU_REPO}/resolve/main/metadata/posts-snapshot.parquet"
+
+
+def _gel_url() -> str:
+    return f"{MIRROR}/datasets/{GELBOORU_REPO}/resolve/main/metadata/posts.parquet"
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS entries (
@@ -78,9 +86,9 @@ def build_index(out_dir: str | os.PathLike, limits: dict | None = None,
     blocked = {"sfw": 0, "nsfw": 0}
     for src in sources:
         if src == "danbooru2026":
-            url, idcol = _DAN_URL, "id"
+            url, idcol = _dan_url(), "id"
         elif src == "gelbooru2026":
-            url, idcol = _GEL_URL, "image_id"
+            url, idcol = _gel_url(), "image_id"
         else:
             raise ValueError(f"unknown source {src}")
         import pyarrow.parquet as pq

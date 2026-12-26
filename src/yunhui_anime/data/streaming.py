@@ -32,6 +32,11 @@ MIRROR = os.environ.get("HF_ENDPOINT", "https://hf-mirror.com").rstrip("/")
 DANBOORU_REPO = "nyanko-devs/danbooru2026"
 GELBOORU_REPO = "nyanko-devs/gelbooru2026"
 
+# ModelScope mirrors (China-direct; verified 2026-12-26: Range reads + tar members OK)
+MODELSCOPE = os.environ.get("MODELSCOPE_ENDPOINT", "https://modelscope.cn").rstrip("/")
+MS_DANBOORU2026 = "mirror013/danbooru2026"   # same 1000-tar layout + same metadata parquet
+# resolve URL pattern: {MODELSCOPE}/api/v1/datasets/{repo}/repo?Revision=master&FilePath={path}
+
 
 # ---------------------------------------------------------------------------
 # 1. index: rating -> id list (HTTP Range parquet)
@@ -189,20 +194,38 @@ def _resize_pil(img, max_side=1024, max_pixels=1024 * 1024, min_side=256):
     return img
 
 
+# ModelScope mirror of danbooru2026 (same layout: original/data-XXXX.tar, 1000 shards)
+MS_REPOS = {"danbooru2026": "mirror013/danbooru2026"}
+
+
 class StreamingTarShards:
     """Iterate over (source, shard, member_name, bytes) from tar shards.
 
-    Uses tarfile streaming mode ('r|') over the HTTP response; memory stays small.
+    endpoint: "hf" (default, uses HF_ENDPOINT / hf-mirror) or "modelscope"
+    (uses MODELSCOPE_ENDPOINT, verified Range reads + tar members).
+    Memory stays small (tarfile streaming mode 'r|').
     """
 
-    def __init__(self, session=None, base_url: str | None = None):
+    def __init__(self, session=None, base_url: str | None = None, endpoint: str | None = None):
         self.base = (base_url or MIRROR).rstrip("/")
+        self.endpoint = (endpoint or os.environ.get("DATA_SOURCE", "hf")).lower()
         self.s = session or requests.Session()
         self.s.verify = False
 
     def shard_url(self, source: str, shard: int) -> str:
+        if self.endpoint == "modelscope":
+            repo_id = MS_REPOS.get(source)
+            if not repo_id:
+                raise ValueError(f"no ModelScope mirror for source {source!r}")
+            path = f"original/data-{shard:04d}.tar"
+            return f"{MODELSCOPE}/api/v1/datasets/{repo_id}/repo?Revision=master&FilePath={path}"
         repo = DANBOORU_REPO if source == "danbooru2026" else GELBOORU_REPO
         return f"{self.base}/datasets/{repo}/resolve/main/original/data-{shard:04d}.tar"
+
+    def ms_shard_url(self, repo_id: str, shard: int) -> str:
+        """ModelScope dataset raw-file URL (supports HTTP Range)."""
+        path = f"original/data-{shard:04d}.tar"
+        return f"{MODELSCOPE}/api/v1/datasets/{repo_id}/repo?Revision=master&FilePath={path}"
 
     def iter_shard(self, source: str, shard: int, want_ids: set | None = None, max_items: int = 0,
                    retries: int = 3):
