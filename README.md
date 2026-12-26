@@ -38,6 +38,21 @@ configs/       training configurations
 tests/         CPU smoke tests
 ```
 
+## End-to-end runner (Linux cloud, ROCm)
+
+```bash
+export MODELSCOPE_TOKEN=ms_xxx
+export YH_CLOUD_REPO=<user>/YunHui-anime
+./run.sh                                  # full pipeline (probe -> assets -> train -> auto cloud ckpt)
+./run.sh --smoke                          # CPU smoke, no downloads
+./run.sh --probe-only                     # GPU/SDPA/Muon/bf16 probe only
+./run.sh --steps 5000 --publish           # short run, then export safetensors + Q8 GGUF to ModelScope
+```
+
+`run.sh` defaults: `LIVE_INDEX=1` (zero-disk concurrent index), `DATA_SOURCE=modelscope`
+(danbooru2026 via ModelScope CDN), `INCLUDE_ESSENCE=1` with strict `NL_RATIO=0.35` /
+`NL_E621_RATIO=0.15`, `SWANLAB_MODE=local`.  All are overridable by env vars.
+
 ## Quick checks
 
 ```bash
