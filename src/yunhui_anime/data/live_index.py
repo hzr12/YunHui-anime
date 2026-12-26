@@ -158,8 +158,9 @@ class LiveIndex:
                 pf = pq.ParquetFile(f)
                 n_rg = pf.metadata.num_row_groups
                 from tqdm.auto import tqdm
+                show_bar = os.environ.get("SHOW_INDEX_BAR", "0") == "1"
                 rg_bar = tqdm(range(n_rg), desc=f"◈ index:{src}", unit="rg",
-                              dynamic_ncols=True, leave=False,
+                              disable=not show_bar, dynamic_ncols=True, leave=False,
                               ascii=" ░▒▓█", bar_format="{desc} {percentage:5.1f}%|{bar:28}| {n_fmt}/{total_fmt}{postfix}")
                 for rg in rg_bar:
                     if all(self._counts[b] >= self.targets.get(b, 10**18)
