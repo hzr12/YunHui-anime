@@ -223,7 +223,9 @@ def real_loop(cfg: dict, trainer, args):
             include_essence=(os.environ.get("INCLUDE_ESSENCE", "1") == "1"),
             max_side=xcfg.get("max_side", 1024),
             max_pixels=xcfg.get("max_pixels", 1024 * 1024),
-            seed=xcfg.get("seed", 0))
+            seed=xcfg.get("seed", 0),
+            resolutions=xcfg.get("mixed_resolutions"),
+            resolution_weights=xcfg.get("resolution_weights"))
         ds.start()
         print(f"[live-stream] zero-disk index+training; targets={ds.targets} "
               f"nl_ratio={ds.nl_ratio} nl_e621_ratio={ds.nl_e621_ratio}", flush=True)

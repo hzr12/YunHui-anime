@@ -52,6 +52,15 @@ Stages share the exact same DiT + adapter + Muon momentum + AdamW + EMA + step c
 change; the architecture is resolution-agnostic (2D RoPE, 2x2 patchify, no absolute
 position embeddings).  `--resume auto` restores full optimizer/EMA state from ModelScope.
 
+## Mixed-resolution training (one weight, all sizes at once)
+
+`./run.sh --mixed` trains with `configs/mixed_res.yaml`: each sample is drawn at
+256 / 512 / 1024 (34/33/33%) inside the **same** stream, alongside the 35% NL /
+15% e621 caption mix.  Collator pads each batch to its max (H,W) and produces a
+`pixel_mask` so padded latent patches are excluded from the flow-matching loss.
+This works because DiT is resolution-agnostic (2D RoPE, 2x2 patchify, no absolute
+position embeddings) and all sizes are multiples of 16 (8x VAE * 2x patch).
+
 ## End-to-end runner (Linux cloud, ROCm)
 
 ```bash

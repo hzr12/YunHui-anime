@@ -45,7 +45,9 @@ class LiveTrainingStream:
                  nl_e621_ratio: float = 0.15, include_essence: bool = True,
                  max_side: int = 1024, max_pixels: int = 1024 * 1024,
                  seed: int = 0, max_steps: int | None = None,
-                 caption_cache_rgs: int = 4):
+                 caption_cache_rgs: int = 4,
+                 resolutions: list[int] | None = None,
+                 resolution_weights: list[float] | None = None):
         self.sources = list(sources)
         self.targets = targets or {"sfw": 3_000_000, "nsfw": 2_500_000}
         self.nl_ratio = max(0.0, min(1.0, float(nl_ratio)))
@@ -53,6 +55,10 @@ class LiveTrainingStream:
         self.include_essence = include_essence
         self.max_side = max_side
         self.max_pixels = max_pixels
+        # mixed-resolution training: each yielded sample carries its own `res` hint
+        self.resolutions = list(resolutions) if resolutions else None
+        self.resolution_weights = list(resolution_weights) if resolution_weights else None
+        self._res_rng = _random.Random(seed + 12345) if resolutions else None
         self.seed = seed
         self.max_steps = max_steps
         self.index = LiveIndex(sources=self.sources, buckets=self.targets,
@@ -279,6 +285,16 @@ class LiveTrainingStream:
                     return e621_buffer.pop(0)
                 return None
 
+        def _apply_res(sample):
+            if not self.resolutions:
+                return sample
+            res = _random.choices(self.resolutions, weights=self.resolution_weights, k=1)[0] if self.resolution_weights                 else self._res_rng.choice(self.resolutions)
+            # _resize_pil rounds down to multiples of 16
+            img = _resize_pil(sample["image"], max_side=res, max_pixels=res * res, min_side=1)
+            if img is not None:
+                sample["image"] = img
+            return sample
+
         for s in self._tag_samples():
             if self.max_steps and sample_index >= self.max_steps:
                 return
@@ -286,7 +302,7 @@ class LiveTrainingStream:
                 nl = _next_nl()
                 if nl is not None:
                     sample_index += 1
-                    yield nl
+                    yield _apply_res(nl)
                     continue
             sample_index += 1
-            yield s
+            yield _apply_res(s)

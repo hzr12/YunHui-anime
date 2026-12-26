@@ -53,6 +53,7 @@ while [[ $# -gt 0 ]]; do
     --steps)      STEPS="$2"; shift 2 ;;
     --publish)    PUBLISH=1; shift ;;
     --stages)     STAGES=1; shift ;;    # single-weight curriculum 256 -> 512 -> 1024
+    --mixed)      CONFIG="configs/mixed_res.yaml"; shift ;;  # mix 256/512/1024 in same stream
     --probe-only) PROBE_ONLY=1; shift ;;
     --smoke)      SMOKE=1; shift ;;
     --version)    VERSION="$2"; shift 2 ;;

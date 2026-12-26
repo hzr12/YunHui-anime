@@ -23,6 +23,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 import torch
+import torch.nn.functional as F
 
 from .flow_loss import make_noisy, sample_timesteps, velocity_loss, sample
 from .optim import YunHuiOptimizer, cosine_factor
@@ -142,7 +143,15 @@ class YunHuiTrainer:
         ac = torch.autocast("cuda", dtype=self.amp_dtype) if use_amp else nullcontext()
         with ac:
             v = self.dit(x_t, t, ctx.to(x_t.dtype), mask)
-            loss = velocity_loss(v.float(), target.float())
+            if "pixel_mask" in batch:
+                # downsample valid mask to latent grid (8x) and apply to per-sample loss
+                pm = batch["pixel_mask"]
+                lat_m = F.interpolate(pm.to(z0.device), size=z0.shape[-2:], mode="area")
+                lat_m = (lat_m > 0.5).float()  # [B,1,h,w]
+                err = (v.float() - target.float()).pow(2) * lat_m
+                loss = (err.sum(dim=[1, 2, 3]) / lat_m.sum(dim=[1, 2, 3]).clamp_min(1.0)).mean()
+            else:
+                loss = velocity_loss(v.float(), target.float())
         return loss
 
     def _zero_grad(self):
