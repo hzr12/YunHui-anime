@@ -25,6 +25,7 @@
 #   -h, --help         show this help
 #
 # Environment overrides:
+#   ASSET_BACKEND=modelscope|hf   frozen weights source (default modelscope)
 #   LIVE_INDEX=1 (default)   zero-disk concurrent index + streaming training
 #   DATA_SOURCE=modelscope|hf   danbooru2026 endpoint (default modelscope)
 #   INCLUDE_ESSENCE=1        35% natural-language captions (default 1)
@@ -47,6 +48,7 @@ VERSION="0.1"
 QUANTS=("q4_k_m")          # Q8_0 optional via --quants q4_k_m,q8_0
 
 export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
+export ASSET_BACKEND="${ASSET_BACKEND:-modelscope}"   # modelscope | hf (hf-mirror)
 export LIVE_INDEX="${LIVE_INDEX:-1}"
 export DATA_SOURCE="${DATA_SOURCE:-modelscope}"
 export INCLUDE_ESSENCE="${INCLUDE_ESSENCE:-1}"
@@ -89,8 +91,7 @@ fi
 # ------------------------------------------------------------------------------
 log "Python: $(python -V 2>&1)"
 python tools/check_env.py || die "missing dependencies; see pip command above"
-python -c "import torch; assert hasattr(torch.optim, 'Muon')" \
-  || die "torch>=2.10 with torch.optim.Muon required"
+python -c "import torch; assert hasattr(torch.optim, 'Muon')" || die "torch>=2.10 with torch.optim.Muon required"
 
 log "Probing GPU / bf16 / SDPA / Muon..."
 python scripts/probe_env.py --skip-heavy || die "GPU probe failed"
@@ -108,8 +109,8 @@ fi
 # 3. Frozen base weights (~3.7 GB on disk; skipped if already present)
 # ------------------------------------------------------------------------------
 if [[ ! -f assets/spark/config.json || ! -f assets/qwen_image/vae/config.json ]]; then
-  log "Fetching frozen Spark + Qwen-Image VAE from $HF_ENDPOINT (~3.7GB)"
-  python tools/fetch_assets.py --out assets --endpoint "$HF_ENDPOINT"
+  log "Fetching frozen Spark + Qwen-Image VAE via $ASSET_BACKEND (~3.7GB)"
+  python tools/fetch_assets.py --out assets --backend "$ASSET_BACKEND"
 else
   log "Frozen assets present in assets/ (skipping download)"
 fi

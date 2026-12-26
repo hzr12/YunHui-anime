@@ -65,7 +65,7 @@ position embeddings) and all sizes are multiples of 16 (8x VAE * 2x patch).
 
 `run.sh` defaults to `configs/mixed_res.yaml`: one weight trained on 256/512/1024 px
 in the same stream (34/33/33%), with 35% NL / 15% e621-in-NL captions and zero-disk
-live indexing (`LIVE_INDEX=1`, `DATA_SOURCE=modelscope`).
+live indexing (`LIVE_INDEX=1`, `DATA_SOURCE=modelscope`, `ASSET_BACKEND=modelscope`). Frozen Spark + Qwen-Image VAE also download from ModelScope by default (`ASSET_BACKEND=hf` switches to hf-mirror).
 
 ```bash
 export HF_ENDPOINT=https://hf-mirror.com
