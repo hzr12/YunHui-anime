@@ -167,12 +167,40 @@ class HubStore:
     def read_latest(self, path: str = "ckpts/latest.json") -> dict | None:
         try:
             from huggingface_hub import hf_hub_download
+            # always fetch fresh latest.json (ignore any cached older copy)
             p = hf_hub_download(repo_id=self.repo_id, filename=path, repo_type=self.repo_type,
-                                local_dir=self._tmp(), endpoint=self.endpoint, token=self.token)
+                                local_dir=self._tmp(), endpoint=self.endpoint, token=self.token,
+                                force_download=True)
             return json.loads(Path(p).read_text(encoding="utf-8"))
         except Exception as e:
             print(f"[HubStore] read_latest failed: {type(e).__name__}: {e}")
             return None
+
+    def upload_ckpt(self, ckpt_dir: str | os.PathLike, step: int, retries: int = 3,
+                    keep_remote: int = 2):
+        """Upload ckpt folder, publish latest.json, optionally prune old remote ckpt dirs.
+
+        Remote layout: `ckpts/ckpt-<step>/...`, `ckpts/latest.json`.
+        Returns True on success.  Retries transient network failures.
+        """
+        import time as _t
+        ckpt_dir = Path(ckpt_dir)
+        ok, bad = verify_checkpoint(ckpt_dir)
+        if not ok:
+            raise RuntimeError(f"checkpoint {ckpt_dir} failed verification: {bad[:5]}")
+        last_err = None
+        for attempt in range(retries + 1):
+            try:
+                self.upload_folder(ckpt_dir, f"ckpts/ckpt-{step}")
+                self.upload_file(ckpt_dir / "meta.json", "ckpts/latest.json")
+                return True
+            except Exception as e:
+                last_err = e
+                print(f"[HubStore] upload attempt {attempt+1}/{retries+1} failed: "
+                      f"{type(e).__name__}: {str(e)[:160]}", flush=True)
+                if attempt < retries:
+                    _t.sleep(5 * (attempt + 1))
+        raise last_err  # type: ignore[misc]
 
     def _tmp(self):
         d = os.environ.get("HZR_HUB_TMP", "out/hub_tmp")

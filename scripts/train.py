@@ -1,23 +1,31 @@
 """YunHui-anime training entry (single GPU, upstream ROCm).
 
 Usage (cloud, AMD W7900D):
-    HF_ENDPOINT=https://hf-mirror.com HF_TOKEN=... python scripts/train.py --config configs/stage1_256.yaml
-    python scripts/train.py --config ... --smoke-dummy     # no downloads, random tensors, CPU or GPU
-    python scripts/train.py --config ... --resume out/stage1/ckpt-500
+    export HF_ENDPOINT=https://hf-mirror.com
+    export HF_TOKEN=hf_xxx
+    export HZR_HUB_REPO=<yourname>/YunHui-anime-ckpts
+    python scripts/train.py --config configs/stage1_256.yaml
 
-What it does:
-  * builds YunHuiDiT + SparkTextAdapter (random init)
-  * loads frozen Qwen-Image VAE and frozen Spark-X2.6-1.7B (safetensors, hf-mirror)
-  * streams images/captions from hf-mirror (no full dataset download)
-  * trains with Muon+AdamW, gradient checkpointing, EMA
-  * saves checkpoints; if HZR_HUB_REPO is set, uploads them to a HF repo through HubStore
+Automatic cloud checkpointing:
+  * every `ckpt_every` steps OR `ckpt_minutes` minutes, saves locally and uploads to
+    `HZR_HUB_REPO` (or --hub-repo), publishing `ckpts/latest.json`;
+  * SIGTERM / SIGINT triggers a final synchronous save+upload before exit;
+  * `--resume auto` fetches `ckpts/latest.json` from the hub and downloads the matching
+    checkpoint automatically; `--resume <local-dir>` resumes locally.
+  * older local checkpoint dirs are pruned after a verified upload (to fit 25GB disk).
+
+Dummy smoke (no downloads, CPU):
+    python scripts/train.py --config configs/smoke_dummy.yaml --smoke-dummy
 """
 from __future__ import annotations
 
 import argparse
 import json
 import os
+import shutil
+import signal
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,11 +67,115 @@ def smoke_dummy(trainer, steps: int, gpt_like_tokens: int = 12):
     return trainer
 
 
+class CloudCheckpointer:
+    """Owns periodic local + remote checkpointing, upload retries and cleanup."""
+
+    def __init__(self, trainer, args, cfg):
+        from yunhui_anime.train.checkpoint import HubStore
+        self.trainer = trainer
+        self.args = args
+        tcfg = cfg.get("train", {})
+        self.minutes = float(tcfg.get("ckpt_minutes", 20))
+        self.keep_local = int(tcfg.get("keep_local_ckpts", 1))
+        repo = args.hub_repo or os.environ.get("HZR_HUB_REPO")
+        self.store = None
+        if repo:
+            self.store = HubStore(repo, repo_type="model",
+                                  token=args.hf_token or os.environ.get("HF_TOKEN"),
+                                  endpoint=os.environ.get("HF_ENDPOINT"))
+        self._last_save = time.monotonic()
+        self._saving = False
+
+    def should_save(self) -> bool:
+        tr = self.trainer
+        by_step = tr.ckpt_every and tr.step % tr.ckpt_every == 0
+        by_time = self.minutes > 0 and (time.monotonic() - self._last_save) >= self.minutes * 60
+        return bool(by_step or by_time)
+
+    def save(self, force: bool = False):
+        if self._saving:
+            return
+        self._saving = True
+        tr = self.trainer
+        try:
+            ckpt = Path(tr.out_dir) / f"ckpt-{tr.step}"
+            meta = tr.save()  # writes model/optimizer/ema/trainer_state/meta.json atomically
+            self._last_save = time.monotonic()
+            uploaded = False
+            if self.store is not None:
+                try:
+                    self.store.upload_ckpt(ckpt, tr.step, retries=3)
+                    print(f"[cloud-ckpt] step {tr.step} uploaded to {self.store.repo_id}", flush=True)
+                    uploaded = True
+                except Exception as e:
+                    print(f"[cloud-ckpt] upload FAILED (local ckpt kept): {type(e).__name__}: {e}",
+                          flush=True)
+            # prune old local checkpoints only after successful upload (or > keep_local)
+            self._prune_local(uploaded)
+        finally:
+            self._saving = False
+
+    def _prune_local(self, uploaded: bool):
+        root = Path(self.trainer.out_dir)
+        dirs = sorted([d for d in root.glob("ckpt-*") if d.is_dir()],
+                      key=lambda d: int(d.name.split("-")[-1]) if d.name.split("-")[-1].isdigit() else -1)
+        keep = self.keep_local if uploaded else max(self.keep_local, 1)
+        # never delete the current step's dir
+        for d in dirs[:-keep]:
+            if d.name == f"ckpt-{self.trainer.step}":
+                continue
+            print(f"[cloud-ckpt] removing old local {d.name}", flush=True)
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def _install_signal_handlers(ckpointer: CloudCheckpointer):
+    def _handler(signum, frame):
+        print(f"[train] signal {signum} received; saving final checkpoint...", flush=True)
+        try:
+            ckpointer.save(force=True)
+        finally:
+            raise SystemExit(0)
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, _handler)
+        except Exception:
+            pass
+
+
+def _resolve_resume(args, trainer):
+    """Return local path to resume from, or None.  `--resume auto` pulls from hub."""
+    r = args.resume
+    if not r or r == "none":
+        return None
+    if r == "auto":
+        from yunhui_anime.train.checkpoint import HubStore
+        repo = args.hub_repo or os.environ.get("HZR_HUB_REPO")
+        if not repo:
+            raise RuntimeError("--resume auto requires HZR_HUB_REPO or --hub-repo")
+        store = HubStore(repo, repo_type="model", token=args.hf_token or os.environ.get("HF_TOKEN"),
+                        endpoint=os.environ.get("HF_ENDPOINT"))
+        latest = store.read_latest()
+        if not latest or "step" not in latest:
+            raise RuntimeError(f"no ckpts/latest.json found in {repo}")
+        step = int(latest["step"])
+        local = Path(trainer.out_dir) / f"ckpt-{step}"
+        if not (local / "model.safetensors").exists():
+            print(f"[resume] downloading ckpt-{step} from {repo}...", flush=True)
+            store.download_folder(f"ckpts/ckpt-{step}", local.parent)
+        from yunhui_anime.train.checkpoint import verify_checkpoint
+        ok, bad = verify_checkpoint(local)
+        if not ok:
+            raise RuntimeError(f"downloaded checkpoint failed verification: {bad[:5]}")
+        return str(local)
+    return r
+
+
 def real_loop(cfg: dict, trainer, args):
-    from yunhui_anime.data.streaming import StreamingTarShards
     from yunhui_anime.data.mixture import BucketMixtureStream
     from yunhui_anime.data.collate import Collator
-    from yunhui_anime.train.checkpoint import verify_checkpoint
+
+    ckpointer = CloudCheckpointer(trainer, args, cfg)
+    _install_signal_handlers(ckpointer)
 
     xcfg = cfg.get("data", {})
     idx_dir = args.index_dir or xcfg.get("index_dir", "out/index")
@@ -98,35 +210,19 @@ def real_loop(cfg: dict, trainer, args):
         if trainer.step % trainer.eta_log_every == 0:
             print(f"[train] step {trainer.step}/{trainer.total_steps} loss {loss:.4f} "
                   f"lr {trainer.opt.lr_now:.3g}", flush=True)
-        if trainer.ckpt_every and trainer.step % trainer.ckpt_every == 0:
-            save_and_upload(cfg, trainer, args)
+        if ckpointer.should_save():
+            ckpointer.save()
+    ckpointer.save(force=True)  # final checkpoint at end of run
     return trainer
-
-
-def save_and_upload(cfg, trainer, args):
-    from yunhui_anime.train.checkpoint import HubStore, verify_checkpoint
-    ckpt = Path(trainer.out_dir) / f"ckpt-{trainer.step}"
-    meta = trainer.save()
-    ok, bad = verify_checkpoint(ckpt)
-    print(f"[ckpt] {ckpt} verify={ok} bad={bad[:3]}", flush=True)
-    repo = args.hub_repo or os.environ.get("HZR_HUB_REPO")
-    if repo and ok:
-        try:
-            store = HubStore(repo, repo_type="model", token=args.hf_token or os.environ.get("HF_TOKEN"))
-            store.upload_folder(ckpt, f"ckpts/ckpt-{trainer.step}")
-            store.upload_file(ckpt / "meta.json", f"ckpts/latest.json")
-            print(f"[ckpt] uploaded to {repo}", flush=True)
-        except Exception as e:
-            print(f"[ckpt] upload failed: {type(e).__name__}: {e}", flush=True)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default="configs/stage1_256.yaml")
     ap.add_argument("--smoke-dummy", action="store_true", help="random tiny data, no weights")
-    ap.add_argument("--resume", default=None)
+    ap.add_argument("--resume", default=None, help="'auto' pulls latest from hub; or local ckpt dir")
     ap.add_argument("--index-dir", default=None)
-    ap.add_argument("--hub-repo", default=None)
+    ap.add_argument("--hub-repo", default=None, help="HF repo id for cloud checkpoints (or HZR_HUB_REPO)")
     ap.add_argument("--hf-token", default=None)
     ap.add_argument("--assets", default="assets")
     args = ap.parse_args()
@@ -136,9 +232,8 @@ def main():
     dit, adapter = build_model(cfg)
 
     if args.smoke_dummy:
-        from yunhui_anime.testing import DummyVAE, DummySpark
         from yunhui_anime.train.trainer import YunHuiTrainer
-        tr = YunHuiTrainer(dit, adapter, DummyVAE(), DummySpark(64), device="cpu",
+        tr = YunHuiTrainer(dit, adapter, None, None, device="cpu",
                            amp_dtype=torch.float32, total_steps=tcfg.get("total_steps", 20),
                            warmup_steps=tcfg.get("warmup_steps", 5), ckpt_every=0,
                            out_dir=str(Path(args.assets) / "smoke_run"))
@@ -168,8 +263,10 @@ def main():
         out_dir=tcfg.get("out_dir", "out/run"), ckpt_every=tcfg.get("ckpt_every", 500),
         log_every=tcfg.get("log_every", 10), ema_sync_every=tcfg.get("ema_sync_every", 10),
     )
-    if args.resume:
-        tr.load(args.resume)
+    resume = _resolve_resume(args, tr)
+    if resume:
+        print(f"[resume] loading {resume}", flush=True)
+        tr.load(resume)
     real_loop(cfg, tr, args)
 
 

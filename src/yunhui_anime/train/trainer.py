@@ -205,7 +205,10 @@ class YunHuiTrainer:
             step=self.step if step is None else step, trainer_state=self.state_dict(),
             optimizer_state=self.opt.state_dict(),
             ema_state=self.ema_state() if self.save_ema else None,
-            extra_meta={"model_name": getattr(self.dit.config, "model_name", "YunHui-anime")})
+            extra_meta={"model_name": getattr(self.dit.config, "model_name", "YunHui-anime"),
+                        "dit": self.dit.config.to_dict() if hasattr(self.dit.config, "to_dict") else {},
+                        "adapter": self.adapter.config.to_dict() if hasattr(self.adapter.config, "to_dict") else {},
+                        "step": self.step})
         return meta
 
     def load(self, ckpt_dir: str, load_ema: bool = False):
