@@ -32,3 +32,6 @@ pyarrow>=21              # datasets 依赖；5.2.0 要求 >=24
 # sentencepiece
 # 不要动 torch / torchvision（镜像自带 ROCm 2.12）
 # 不装：bitsandbytes / xformers / flash-attn / llama-cpp-python（CUDA-only / ROCm 不稳）
+
+# ModelScope 云端模型/ checkpoint 存储（默认导出目标）
+modelscope>=1.40

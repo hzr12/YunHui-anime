@@ -1,14 +1,15 @@
 """YunHui-anime training entry (single GPU, upstream ROCm).
 
 Usage (cloud, AMD W7900D):
-    export HF_ENDPOINT=https://hf-mirror.com
-    export HF_TOKEN=hf_xxx
-    export HZR_HUB_REPO=<yourname>/YunHui-anime-ckpts
+    export HF_ENDPOINT=https://hf-mirror.com        # public assets (datasets, Spark, VAE)
+    export HF_TOKEN=hf_xxx                            # gated datasets only (direct HF)
+    export MODELSCOPE_TOKEN=ms_xxx                    # upload ckpts & exported models
+    export YH_CLOUD_REPO=<username>/YunHui-anime       # ModelScope model repo
     python scripts/train.py --config configs/stage1_256.yaml
 
 Automatic cloud checkpointing:
   * every `ckpt_every` steps OR `ckpt_minutes` minutes, saves locally and uploads to
-    `HZR_HUB_REPO` (or --hub-repo), publishing `ckpts/latest.json`;
+    `YH_CLOUD_REPO` (ModelScope, or `--cloud-repo`), publishing `ckpts/latest.json`;
   * SIGTERM / SIGINT triggers a final synchronous save+upload before exit;
   * `--resume auto` fetches `ckpts/latest.json` from the hub and downloads the matching
     checkpoint automatically; `--resume <local-dir>` resumes locally.
@@ -77,12 +78,19 @@ class CloudCheckpointer:
         tcfg = cfg.get("train", {})
         self.minutes = float(tcfg.get("ckpt_minutes", 20))
         self.keep_local = int(tcfg.get("keep_local_ckpts", 1))
-        repo = args.hub_repo or os.environ.get("HZR_HUB_REPO")
+        repo = args.cloud_repo or os.environ.get("YH_CLOUD_REPO")
         self.store = None
         if repo:
-            self.store = HubStore(repo, repo_type="model",
-                                  token=args.hf_token or os.environ.get("HF_TOKEN"),
-                                  endpoint=os.environ.get("HF_ENDPOINT"))
+            backend = args.cloud_backend or os.environ.get("YH_CLOUD_BACKEND", "modelscope")
+            if backend == "modelscope":
+                from yunhui_anime.train.modelscope_store import ModelScopeStore
+                self.store = ModelScopeStore(repo, token=os.environ.get("MODELSCOPE_TOKEN"))
+            elif backend == "hf":
+                self.store = HubStore(repo, repo_type="model",
+                                      token=args.hf_token or os.environ.get("HF_TOKEN"),
+                                      endpoint=os.environ.get("HF_ENDPOINT"))
+            else:
+                raise ValueError(f"unknown cloud backend {backend}")
         self._last_save = time.monotonic()
         self._saving = False
 
@@ -148,12 +156,19 @@ def _resolve_resume(args, trainer):
     if not r or r == "none":
         return None
     if r == "auto":
-        from yunhui_anime.train.checkpoint import HubStore
-        repo = args.hub_repo or os.environ.get("HZR_HUB_REPO")
+        repo = args.cloud_repo or os.environ.get("YH_CLOUD_REPO")
+        backend = args.cloud_backend or os.environ.get("YH_CLOUD_BACKEND", "modelscope")
         if not repo:
-            raise RuntimeError("--resume auto requires HZR_HUB_REPO or --hub-repo")
-        store = HubStore(repo, repo_type="model", token=args.hf_token or os.environ.get("HF_TOKEN"),
-                        endpoint=os.environ.get("HF_ENDPOINT"))
+            raise RuntimeError("--resume auto requires YH_CLOUD_REPO or --cloud-repo")
+        if backend == "modelscope":
+            from yunhui_anime.train.modelscope_store import ModelScopeStore
+            store = ModelScopeStore(repo, token=os.environ.get("MODELSCOPE_TOKEN"))
+        elif backend == "hf":
+            from yunhui_anime.train.checkpoint import HubStore
+            store = HubStore(repo, repo_type="model", token=args.hf_token or os.environ.get("HF_TOKEN"),
+                             endpoint=os.environ.get("HF_ENDPOINT"))
+        else:
+            raise ValueError(f"unknown cloud backend {backend}")
         latest = store.read_latest()
         if not latest or "step" not in latest:
             raise RuntimeError(f"no ckpts/latest.json found in {repo}")
@@ -222,7 +237,9 @@ def main():
     ap.add_argument("--smoke-dummy", action="store_true", help="random tiny data, no weights")
     ap.add_argument("--resume", default=None, help="'auto' pulls latest from hub; or local ckpt dir")
     ap.add_argument("--index-dir", default=None)
-    ap.add_argument("--hub-repo", default=None, help="HF repo id for cloud checkpoints (or HZR_HUB_REPO)")
+    ap.add_argument("--cloud-repo", default=None, help="ModelScope/HF repo id for cloud ckpts (or YH_CLOUD_REPO)")
+    ap.add_argument("--cloud-backend", choices=["modelscope", "hf"], default=None,
+                    help="cloud backend (default modelscope; env YH_CLOUD_BACKEND)")
     ap.add_argument("--hf-token", default=None)
     ap.add_argument("--assets", default="assets")
     args = ap.parse_args()

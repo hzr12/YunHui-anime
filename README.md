@@ -92,6 +92,22 @@ Copy it into `ComfyUI/custom_nodes/` and place the exported single-file model
 Ready-made graphs: `workflows/t2i.json` and `workflows/i2i.json` (standard ComfyUI
 `VAELoader`/`VAEDecode` with the Qwen-Image VAE).
 
+### ModelScope publishing
+
+Exported model files (safetensors / gguf / json) can be published directly to a
+ModelScope model repo (the default cloud target):
+
+```bash
+export MODELSCOPE_TOKEN=ms_xxx       # from https://modelscope.cn/my/myaccesstoken
+python tools/export_comfy.py --ckpt out/run/ckpt-1000 --out out/exports/v0.1 --version 0.1
+python tools/export_gguf.py --ckpt out/run/ckpt-1000 --out out/exports/v0.1/YunHui-anime-v0.1-Q8_0.gguf --quant q8_0
+python tools/publish_modelscope.py --repo <user>/YunHui-anime --dir out/exports/v0.1
+```
+
+Checkpoints are also auto-saved to ModelScope during training (set
+`YH_CLOUD_REPO=<user>/YunHui-anime` and `MODELSCOPE_TOKEN`);
+`--resume auto` pulls the latest verified checkpoint from there.
+
 ### GGUF export
 
 ```bash
