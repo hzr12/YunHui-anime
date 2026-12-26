@@ -183,14 +183,25 @@ class _HTTPStream(io.RawIOBase):
         return True
 
 
-def _resize_pil(img, max_side=1024, max_pixels=1024 * 1024, min_side=256):
+def _resize_pil(img, max_side=1024, max_pixels=1024 * 1024, min_side=256,
+                min_side_align: int = 16):
+    """Resize preserving aspect ratio; final H,W are multiples of 16 (VAE 8x * patch 2)."""
     from PIL import Image
     w, h = img.size
     if min(w, h) < min_side:
         return None
     s = min(1.0, max_side / max(w, h), (max_pixels / (w * h)) ** 0.5)
     if s < 1.0:
-        img = img.resize((max(1, int(w * s)), max(1, int(h * s))), Image.LANCZOS)
+        w2, h2 = max(1, int(w * s)), max(1, int(h * s))
+    else:
+        w2, h2 = w, h
+    # align down to multiple of 16 so latent(H/8) is divisible by patch_size=2
+    w2 = max(min_side_align, (w2 // min_side_align) * min_side_align)
+    h2 = max(min_side_align, (h2 // min_side_align) * min_side_align)
+    w2 = min(w2, (max_side // min_side_align) * min_side_align)
+    h2 = min(h2, (max_side // min_side_align) * min_side_align)
+    if (w2, h2) != (w, h):
+        img = img.resize((w2, h2), Image.LANCZOS)
     return img
 
 

@@ -327,7 +327,7 @@ def main():
     resume = _resolve_resume(args, tr)
     if resume:
         print(f"[resume] loading {resume}", flush=True)
-        tr.load(resume)
+        tr.load(resume, load_ema=True)
     real_loop(cfg, tr, args)
 
 

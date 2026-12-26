@@ -38,6 +38,20 @@ configs/       training configurations
 tests/         CPU smoke tests
 ```
 
+## Single-weight progressive resolution
+
+One checkpoint line trains 256px -> 512px -> 1024px without reinitializing:
+
+```bash
+./run.sh --stages --publish
+```
+
+Stages share the exact same DiT + adapter + Muon momentum + AdamW + EMA + step counter:
+`configs/stage1_256.yaml` (100k steps) -> `configs/stage2_512.yaml` (60k) ->
+`configs/stage3_1024.yaml` (30k).  Only `max_side` / `max_pixels` / `grad_accum`
+change; the architecture is resolution-agnostic (2D RoPE, 2x2 patchify, no absolute
+position embeddings).  `--resume auto` restores full optimizer/EMA state from ModelScope.
+
 ## End-to-end runner (Linux cloud, ROCm)
 
 ```bash

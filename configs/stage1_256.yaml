@@ -26,8 +26,8 @@ data:
   nsfw_target: 2_500_000
   nl_ratio: 0.35            # strict sample-level 35% natural-language captions
   nl_e621_ratio: 0.15       # within NL, strict 15% e621 (furry) content
-  max_side: 512             # Stage 1: 256/512px pilot; raise to 1024 for final stage
-  max_pixels: 262144        # 512x512
+  max_side: 256             # Stage 1: 256px; same single checkpoint continues into stage2/3
+  max_pixels: 65536        # 512x512
   text_max_length: 64
   seed: 0
 

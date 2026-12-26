@@ -235,8 +235,39 @@ class YunHuiTrainer:
                 self.generator.set_state(torch.frombuffer(bytearray(raw), dtype=torch.uint8).clone())
             except Exception:
                 pass
+        # restore optimizer state (Muon momentum + AdamW m/v) for seamless stage continuation
+        mfile = ckpt_dir / "optimizer_muon.safetensors"
+        if mfile.exists():
+            msd = load_file(str(mfile))
+            muon_params = list(self.opt.muon.param_groups[0]["params"]) if self.opt.muon else []
+            state = self.opt.muon.state if self.opt.muon else {}
+            for idx, p_ in enumerate(muon_params):
+                key = f"{idx}.momentum_buffer"
+                if key in msd:
+                    st = state.setdefault(p_, {})
+                    st["momentum_buffer"] = msd[key].to(p_.device, dtype=p_.dtype)
+        afile = ckpt_dir / "optimizer_adamw.safetensors"
+        if afile.exists():
+            asd = load_file(str(afile))
+            adamw_params = list(self.opt.adamw.param_groups[0]["params"]) if self.opt.adamw else []
+            state = self.opt.adamw.state if self.opt.adamw else {}
+            for idx, p_ in enumerate(adamw_params):
+                st = state.setdefault(p_, {})
+                for suffix in ("exp_avg", "exp_avg_sq"):
+                    key = f"{idx}.{suffix}"
+                    if key in asd:
+                        st[suffix] = asd[key].to(p_.device, dtype=p_.dtype)
+                if "step" in asd:
+                    st["step"] = int(asd["step"].reshape(-1)[0].item())
         if load_ema and (ckpt_dir / "ema.safetensors").exists():
-            pass  # for inference you'd load EMA into the model (see export tools)
+            esd = load_file(str(ckpt_dir / "ema.safetensors"))
+            named = [k for k, v in list(self.dit.named_parameters()) +
+                     [("adapter." + k, v) for k, v in self.adapter.named_parameters()]
+                     if v.requires_grad]
+            for name, shadow in zip(named, self.ema.shadow):
+                if name in esd:
+                    shadow.copy_(esd[name].to(shadow.device, dtype=shadow.dtype))
+            print(f"[resume] restored optimizer state + EMA from {ckpt_dir}", flush=True)
         return ts
 
     # ------------------------------------------------------------------

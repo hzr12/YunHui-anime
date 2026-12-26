@@ -1,0 +1,55 @@
+# Continues the SAME weights from previous stage (--resume auto).
+# YunHui-anime Stage 1 (256px pilot) — finalized config (2026-12-26)
+# Single GPU AMD Radeon PRO W7900D 48GB (ROCm), 55GB RAM, 25GB persistent disk.
+# Zero-disk live index (LIVE_INDEX=1) + auto ModelScope checkpoint + SwanLab.
+
+model:
+  name: YunHui-anime
+  hidden_size: 1536
+  depth: 30
+  num_heads: 24
+  mlp_hidden: 6144
+  context_dim: 1536
+  adaln_hidden: 256
+  patch_size: 2
+  in_channels: 16
+
+adapter:
+  input_dim: 2048
+  hidden_dim: 2048
+  layers: 2
+  num_heads: 8
+  mlp_hidden: 4096
+  out_dim: 1536
+
+data:
+  sfw_target: 3_000_000
+  nsfw_target: 2_500_000
+  nl_ratio: 0.35            # strict sample-level 35% natural-language captions
+  nl_e621_ratio: 0.15       # within NL, strict 15% e621 (furry) content
+  max_side: 512             # Stage 1: 256px; same single checkpoint continues into stage2/3
+  max_pixels: 262144        # 512x512
+  text_max_length: 64
+  seed: 0
+
+train:
+  device: cuda
+  amp_dtype: bfloat16
+  grad_checkpoint: true
+  batch_size: 1
+  grad_accum: 4             # effective batch = 8 (Muon NS overhead; raise to >=64 for production)
+  muon_lr: 0.02
+  adamw_lr: 0.0001
+  weight_decay_muon: 0.1
+  adamw_wd: 0.01
+  warmup_steps: 500
+  total_steps: 60000
+  shift: 3.0
+  cfg_dropout: 0.1
+  ema_decay: 0.999
+  ema_sync_every: 10
+  log_every: 10
+  ckpt_every: 500
+  ckpt_minutes: 20
+  keep_local_ckpts: 1
+  out_dir: out/stage2_512

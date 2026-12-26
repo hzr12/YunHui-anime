@@ -30,6 +30,7 @@ STEPS=""
 PUBLISH=0
 PROBE_ONLY=0
 SMOKE=0
+STAGES=0
 VERSION="0.1"
 QUANTS=("q4_k_m")          # default: Q4_K_M only; add q8_0 via --quants q4_k_m,q8_0
 
@@ -51,6 +52,7 @@ while [[ $# -gt 0 ]]; do
     --resume)     RESUME="$2"; shift 2 ;;
     --steps)      STEPS="$2"; shift 2 ;;
     --publish)    PUBLISH=1; shift ;;
+    --stages)     STAGES=1; shift ;;    # single-weight curriculum 256 -> 512 -> 1024
     --probe-only) PROBE_ONLY=1; shift ;;
     --smoke)      SMOKE=1; shift ;;
     --version)    VERSION="$2"; shift 2 ;;
@@ -119,7 +121,16 @@ fi
 
 log "Starting training | LIVE_INDEX=$LIVE_INDEX DATA_SOURCE=$DATA_SOURCE "
 log "  NL_RATIO=$NL_RATIO NL_E621_RATIO=$NL_E621_RATIO SWANLAB_MODE=$SWANLAB_MODE"
-python scripts/train.py "${TRAIN_ARGS[@]}"
+if [[ "$STAGES" == "1" ]]; then
+  # One continuous weight line: each stage resumes from previous stage's checkpoint
+  # (model + Muon momentum + AdamW + EMA + step/RNG), ONLY max_side/max_pixels change.
+  for STAGE_CFG in configs/stage1_256.yaml configs/stage2_512.yaml configs/stage3_1024.yaml; do
+    log "Single-weight curriculum stage: $STAGE_CFG (--resume auto)"
+    python scripts/train.py --config "$STAGE_CFG" --resume auto
+  done
+else
+  python scripts/train.py "${TRAIN_ARGS[@]}"
+fi
 [[ -n "${STEPS:-}" ]] && rm -f "$TMP_CFG"
 
 # ------------------------------------------------------------------------------
