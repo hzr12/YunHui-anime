@@ -128,14 +128,23 @@ class HubStore:
     """Remote store on a Hugging Face repo (upload/verify/list) via HF_ENDPOINT."""
 
     def __init__(self, repo_id: str, repo_type: str = "model", token: str | None = None,
-                 endpoint: str | None = None, revision: str = "main"):
+                 endpoint: str | None = None, revision: str = "main",
+                 upload_endpoint: str | None = None):
         self.repo_id = repo_id
         self.repo_type = repo_type
         self.token = token or os.environ.get("HF_TOKEN")
         self.endpoint = endpoint or os.environ.get("HF_ENDPOINT")
+        # hf-mirror does not proxy authenticated write APIs; uploads must go direct
+        self.upload_endpoint = (upload_endpoint or os.environ.get("HF_UPLOAD_ENDPOINT")
+                                or ("https://huggingface.co" if self.endpoint
+                                    and "hf-mirror" in self.endpoint else self.endpoint))
         self.revision = revision
 
     def _api(self):
+        from huggingface_hub import HfApi
+        return HfApi(endpoint=self.upload_endpoint, token=self.token)
+
+    def _read_api(self):
         from huggingface_hub import HfApi
         return HfApi(endpoint=self.endpoint, token=self.token)
 
