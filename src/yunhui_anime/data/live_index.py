@@ -33,6 +33,7 @@ Usage:
 from __future__ import annotations
 
 import io
+import os
 import threading
 import time
 from collections import OrderedDict
@@ -40,12 +41,42 @@ from dataclasses import dataclass, field
 
 import requests
 
-MIRROR = "https://hf-mirror.com"
+MIRROR = os.environ.get("HF_ENDPOINT", "https://hf-mirror.com").rstrip("/")
+MODELSCOPE = os.environ.get("MODELSCOPE_ENDPOINT", "https://modelscope.cn").rstrip("/")
+DATA_SOURCE = os.environ.get("DATA_SOURCE", "hf").lower()
 DANBOORU_REPO = "nyanko-devs/danbooru2026"
 GELBOORU_REPO = "nyanko-devs/gelbooru2026"
+MS_DANBOORU = "mirror013/danbooru2026"
 
-DAN_URL = f"{MIRROR}/datasets/{DANBOORU_REPO}/resolve/main/metadata/posts-snapshot.parquet"
-GEL_URL = f"{MIRROR}/datasets/{GELBOORU_REPO}/resolve/main/metadata/posts.parquet"
+
+def _ms_url(repo_id: str, path: str) -> str:
+    return f"{MODELSCOPE}/api/v1/datasets/{repo_id}/repo?Revision=master&FilePath={path}"
+
+
+def dataset_url(kind: str) -> str:
+    """Return the Range-readable URL for a dataset file, honoring DATA_SOURCE.
+
+    kind: "danbooru_parquet" | "gelbooru_parquet" | "danbooru_tar" | "gelbooru_tar"
+    ModelScope has a verified same-layout mirror for danbooru2026 only;
+    gelbooru2026 and essence stay on hf-mirror (no MS mirror found).
+    """
+    if kind == "danbooru_parquet":
+        return (_ms_url(MS_DANBOORU, "metadata/posts-snapshot.parquet")
+                if DATA_SOURCE == "modelscope"
+                else f"{MIRROR}/datasets/{DANBOORU_REPO}/resolve/main/metadata/posts-snapshot.parquet")
+    if kind == "danbooru_tar":
+        return (_ms_url(MS_DANBOORU, "original/data-{shard:04d}.tar")
+                if DATA_SOURCE == "modelscope"
+                else f"{MIRROR}/datasets/{DANBOORU_REPO}/resolve/main/original/data-{{shard:04d}}.tar")
+    if kind == "gelbooru_parquet":
+        return f"{MIRROR}/datasets/{GELBOORU_REPO}/resolve/main/metadata/posts.parquet"
+    if kind == "gelbooru_tar":
+        return f"{MIRROR}/datasets/{GELBOORU_REPO}/resolve/main/original/data-{{shard:04d}}.tar"
+    raise ValueError(kind)
+
+
+DAN_URL = dataset_url("danbooru_parquet")
+GEL_URL = dataset_url("gelbooru_parquet")
 
 # rating -> bucket (danbooru 4-level; gelbooru uses same words)
 _SFW = {"g", "general", "s", "sensitive"}

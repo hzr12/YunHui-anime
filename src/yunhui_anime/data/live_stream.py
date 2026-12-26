@@ -28,7 +28,7 @@ from pathlib import Path
 import requests
 
 from .captions import tags_to_caption
-from .live_index import LiveIndex, MIRROR
+from .live_index import LiveIndex, MIRROR, DATA_SOURCE, MS_DANBOORU, _ms_url
 from .registry import has_minor_tag
 from .streaming import ESSENCE_REPO, _resize_pil
 
@@ -68,6 +68,8 @@ class LiveTrainingStream:
 
     # ------------------------------------------------------------------
     def _tag_shard_url(self, src: str, shard: int) -> str:
+        if src == "danbooru2026" and DATA_SOURCE == "modelscope":
+            return _ms_url(MS_DANBOORU, f"original/data-{shard:04d}.tar")
         repo = "nyanko-devs/danbooru2026" if src == "danbooru2026" else "nyanko-devs/gelbooru2026"
         return f"{MIRROR}/datasets/{repo}/resolve/main/original/data-{shard:04d}.tar"
 

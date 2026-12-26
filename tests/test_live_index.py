@@ -109,3 +109,29 @@ def test_live_training_stream_strict_ratios():
                if s["source"] == "danbooru2026")
     assert all("natural" not in s["caption"] or s["source"].startswith("booru-essence-2026")
                for s in samples)
+
+
+def test_data_source_modelscope_routing():
+    """DATA_SOURCE=modelscope routes danbooru2026 parquet+tar to ModelScope."""
+    import os
+    import importlib
+    from yunhui_anime.data import live_index, live_stream
+
+    old = os.environ.get("DATA_SOURCE")
+    try:
+        os.environ["DATA_SOURCE"] = "modelscope"
+        importlib.reload(live_index)
+        importlib.reload(live_stream)
+        assert "modelscope.cn" in live_index.DAN_URL
+        assert "mirror013/danbooru2026" in live_index.DAN_URL
+        st = live_stream.LiveTrainingStream(sources=("danbooru2026",))
+        assert "modelscope.cn" in st._tag_shard_url("danbooru2026", 0)
+        assert "hf-mirror.com" in st._tag_shard_url("gelbooru2026", 0)
+        assert "hf-mirror.com" in st._essence_shard_url(0)
+    finally:
+        if old is None:
+            os.environ.pop("DATA_SOURCE", None)
+        else:
+            os.environ["DATA_SOURCE"] = old
+        importlib.reload(live_index)
+        importlib.reload(live_stream)
