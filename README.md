@@ -36,7 +36,6 @@ scripts/       train.py, probe_env.py
 tools/         count_params.py, check_env.py, fetch_assets.py, memory_budget.py
 configs/       training configurations
 tests/         CPU smoke tests
-docs/          design notes
 ```
 
 ## Quick checks

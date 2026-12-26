@@ -31,3 +31,6 @@ pip_freeze_*.txt
 # OS
 .DS_Store
 Thumbs.db
+
+# Local-only design docs (not published to GitHub)
+docs/
