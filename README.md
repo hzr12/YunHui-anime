@@ -92,6 +92,13 @@ Copy it into `ComfyUI/custom_nodes/` and place the exported single-file model
 Ready-made graphs: `workflows/t2i.json` and `workflows/i2i.json` (standard ComfyUI
 `VAELoader`/`VAEDecode` with the Qwen-Image VAE).
 
+### Experiment tracking (SwanLab, optional)
+
+`swanlab` is enabled by default in local mode (no account needed) and logs
+`train/loss`, `train/lr_muon`, `train/lr_adamw`, `train/step_time_s` plus config.
+To disable: `export SWANLAB_MODE=disabled`.  To push to SwanLab cloud:
+`swanlab login` (or `SWANLAB_API_KEY=...`) and `export SWANLAB_MODE=online`.
+
 ### ModelScope publishing
 
 Exported model files (safetensors / gguf / json) can be published directly to a

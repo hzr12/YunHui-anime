@@ -35,3 +35,6 @@ pyarrow>=21              # datasets 依赖；5.2.0 要求 >=24
 
 # ModelScope 云端模型/ checkpoint 存储（默认导出目标）
 modelscope>=1.40
+
+# Optional experiment tracking (default mode=local; online needs swanlab login)
+swanlab>=0.10

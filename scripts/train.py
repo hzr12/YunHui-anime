@@ -192,6 +192,20 @@ def real_loop(cfg: dict, trainer, args):
     ckpointer = CloudCheckpointer(trainer, args, cfg)
     _install_signal_handlers(ckpointer)
 
+    # Optional SwanLab tracking (SWANLAB_MODE=disabled|local|offline|online)
+    tcfg_sw = cfg.get("train", {})
+    sw_cfg = {"model": cfg.get("model", {}), "adapter": cfg.get("adapter", {}),
+              "train": {k: v for k, v in tcfg_sw.items() if k != "out_dir"},
+              "data": cfg.get("data", {})}
+    sw = None
+    if os.environ.get("SWANLAB_MODE", "local") != "disabled":
+        from yunhui_anime.train.swanlab_cb import SwanLabLogger
+        sw = SwanLabLogger(cfg=sw_cfg, run_name=args.swanlab_name)
+        if sw.enabled:
+            sw.log({"data/live_index": os.environ.get("LIVE_INDEX", "0"),
+                    "data/nl_ratio": os.environ.get("NL_RATIO", "0.35"),
+                    "data/nl_e621_ratio": os.environ.get("NL_E621_RATIO", "0.15")}, step=0)
+
     xcfg = cfg.get("data", {})
     idx_dir = args.index_dir or xcfg.get("index_dir", "out/index")
     nl_ratio = xcfg.get("nl_ratio", os.environ.get("NL_RATIO"))
@@ -244,12 +258,19 @@ def real_loop(cfg: dict, trainer, args):
         if not batches:
             break
         loss = trainer.fit_step(batches)
+        if sw is not None and sw.enabled:
+            lrs = [g["lr"] for g in trainer.opt.param_groups]
+            sw.log_step(trainer.step, loss,
+                        lrs[0] if lrs else 0.0,
+                        lrs[-1] if len(lrs) > 1 else 0.0)
         if trainer.step % trainer.eta_log_every == 0:
             print(f"[train] step {trainer.step}/{trainer.total_steps} loss {loss:.4f} "
                   f"lr {trainer.opt.lr_now:.3g}", flush=True)
         if ckpointer.should_save():
             ckpointer.save()
     ckpointer.save(force=True)  # final checkpoint at end of run
+    if sw is not None:
+        sw.finish()
     return trainer
 
 
@@ -262,6 +283,7 @@ def main():
     ap.add_argument("--cloud-repo", default=None, help="ModelScope/HF repo id for cloud ckpts (or YH_CLOUD_REPO)")
     ap.add_argument("--cloud-backend", choices=["modelscope", "hf"], default=None,
                     help="cloud backend (default modelscope; env YH_CLOUD_BACKEND)")
+    ap.add_argument("--swanlab-name", default=None, help="SwanLab run name")
     ap.add_argument("--hf-token", default=None)
     ap.add_argument("--assets", default="assets")
     args = ap.parse_args()
