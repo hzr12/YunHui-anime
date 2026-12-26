@@ -1,0 +1,302 @@
+{
+ "last_node_id": 8,
+ "last_link_id": 8,
+ "nodes": [
+  {
+   "id": 1,
+   "type": "YunHuiAnimeLoader",
+   "pos": [
+    100,
+    100
+   ],
+   "properties": {},
+   "widgets_values": [
+    "YunHui-anime-v0.1.safetensors",
+    "bf16"
+   ],
+   "outputs": [
+    {
+     "name": "model",
+     "type": "YUNHUI_MODEL",
+     "links": [
+      2
+     ]
+    },
+    {
+     "name": "adapter",
+     "type": "YUNHUI_CLIP",
+     "links": [
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "YunHuiAnimeSparkEncode",
+   "pos": [
+    400,
+    100
+   ],
+   "properties": {},
+   "widgets_values": [
+    "same character, refined details",
+    "safetensors",
+    64
+   ],
+   "inputs": [
+    {
+     "name": "adapter",
+     "type": "YUNHUI_CLIP",
+     "link": 1
+    }
+   ],
+   "outputs": [
+    {
+     "name": "conditioning",
+     "type": "YUNHUI_CONDITIONING",
+     "links": [
+      3
+     ]
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "LoadImage",
+   "pos": [
+    400,
+    400
+   ],
+   "properties": {},
+   "widgets_values": [
+    "example.png",
+    "image"
+   ],
+   "outputs": [
+    {
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": [
+      6
+     ]
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "VAEEncode",
+   "pos": [
+    700,
+    400
+   ],
+   "properties": {},
+   "widgets_values": [],
+   "inputs": [
+    {
+     "name": "pixels",
+     "type": "IMAGE",
+     "link": 6
+    },
+    {
+     "name": "vae",
+     "type": "VAE",
+     "link": 7
+    }
+   ],
+   "outputs": [
+    {
+     "name": "LATENT",
+     "type": "LATENT",
+     "links": [
+      8
+     ]
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "type": "YunHuiAnimeFlowSampler",
+   "pos": [
+    1000,
+    250
+   ],
+   "properties": {},
+   "widgets_values": [
+    512,
+    512,
+    30,
+    4.0,
+    3.0,
+    0,
+    0.6
+   ],
+   "inputs": [
+    {
+     "name": "model",
+     "type": "YUNHUI_MODEL",
+     "link": 2
+    },
+    {
+     "name": "conditioning",
+     "type": "YUNHUI_CONDITIONING",
+     "link": 3
+    },
+    {
+     "name": "latent",
+     "type": "LATENT",
+     "link": 8
+    }
+   ],
+   "outputs": [
+    {
+     "name": "latent",
+     "type": "LATENT",
+     "links": [
+      4
+     ]
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "type": "VAEDecode",
+   "pos": [
+    1300,
+    250
+   ],
+   "properties": {},
+   "widgets_values": [],
+   "inputs": [
+    {
+     "name": "samples",
+     "type": "LATENT",
+     "link": 4
+    },
+    {
+     "name": "vae",
+     "type": "VAE",
+     "link": 5
+    }
+   ],
+   "outputs": [
+    {
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": []
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "type": "SaveImage",
+   "pos": [
+    1600,
+    250
+   ],
+   "properties": {},
+   "widgets_values": [
+    "YunHui-anime-i2i"
+   ],
+   "inputs": [
+    {
+     "name": "images",
+     "type": "IMAGE",
+     "link": null
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "type": "VAELoader",
+   "pos": [
+    700,
+    150
+   ],
+   "properties": {},
+   "widgets_values": [
+    "qwen_image_vae.safetensors"
+   ],
+   "outputs": [
+    {
+     "name": "VAE",
+     "type": "VAE",
+     "links": [
+      5,
+      7
+     ]
+    }
+   ]
+  }
+ ],
+ "links": [
+  [
+   1,
+   1,
+   1,
+   2,
+   0,
+   "YUNHUI_CLIP"
+  ],
+  [
+   2,
+   1,
+   0,
+   5,
+   0,
+   "YUNHUI_MODEL"
+  ],
+  [
+   3,
+   2,
+   0,
+   5,
+   1,
+   "YUNHUI_CONDITIONING"
+  ],
+  [
+   4,
+   5,
+   0,
+   6,
+   0,
+   "LATENT"
+  ],
+  [
+   5,
+   8,
+   0,
+   6,
+   1,
+   "VAE"
+  ],
+  [
+   6,
+   3,
+   0,
+   4,
+   0,
+   "IMAGE"
+  ],
+  [
+   7,
+   8,
+   0,
+   4,
+   1,
+   "VAE"
+  ],
+  [
+   8,
+   4,
+   0,
+   5,
+   2,
+   "LATENT"
+  ]
+ ],
+ "groups": [],
+ "config": {},
+ "extra": {},
+ "version": 0.4
+}

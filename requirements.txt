@@ -1,0 +1,34 @@
+# YunHui-anime 云端依赖（2026-12-26 v3 — 实测后修订：不降 transformers，用 shim 兼容 5.22.2）
+#
+# 云机实测环境：python 3.12.3 (/opt/venv) | torch 2.12.0+rocm7.14.1 | AMD Radeon Pro W7900D 47GB |
+#   cuda(ROCm) avail=True | bf16=True | HF_ENDPOINT=https://hf-mirror.com
+#   已有：transformers 5.22.2, huggingface_hub 2.4.0, tokenizers 0.23.3, safetensors 0.8.0,
+#         numpy 2.5.2, pillow 12.3.0, pyyaml 6.0.3, tqdm 4.70.0, psutil 7.2.2, requests 2.34.2,
+#         fsspec 2026.4.0, aiohttp 3.14.5, einops 0.8.2, pytest 9.1.1
+#   缺：diffusers, datasets, pyarrow（accelerate/gguf 可选）
+#
+# 【关键结论，本机实测 2026-12-26】
+#   transformers 5.22.2 + torch 2.16 CPU 跑官方 modeling_spark.py 只需一个 10 行 shim：
+#     create_causal_mask / create_sliding_window_causal_mask 在 5.x 把 `input_embeds`
+#     改成了 `inputs_embeds`，并且不再接受 `cache_position`。
+#   仓内 yunhui_anime/text/spark_hf.py::patch_spark_for_transformers5() 自动做这个改名，
+#   与 transformers 4.57.1 的输出逐元素完全一致（tiny Spark 4 层, maxdiff = 0.0）。
+#   => **不用降 transformers/hub/tokenizers**；用现成的 5.22.2 就行。(见 tests/test_transformers5_shim.py)
+#
+# 所以只需安装缺的三个（以及它们少数传递依赖）：
+#   python -m pip install --upgrade-strategy only-if-needed \
+#        "diffusers==0.36.0" "datasets==5.2.0" "pyarrow>=24.0.0"
+#   # 或者更稳： --no-deps 单独装上述三个，再补缺的
+#   python -m pip install --no-deps "diffusers==0.36.0" "datasets==5.2.0" "pyarrow"
+#   python tools/check_env.py
+#
+# 核心（云机需新增的；其余镜像已有）
+diffusers==0.36.0        # 含 AutoencoderKLQwenImage（已核对 v0.36.0 源码）；0.43 未验证
+datasets>=5.0            # HF 流式数据集；5.22.2 环境可配合 datasets 5.2.0（要求 hub<3.0,>=1.31，现 hub 2.4.0 满足）
+pyarrow>=21              # datasets 依赖；5.2.0 要求 >=24
+# 可选
+# accelerate>=1.16
+# gguf>=0.10
+# sentencepiece
+# 不要动 torch / torchvision（镜像自带 ROCm 2.12）
+# 不装：bitsandbytes / xformers / flash-attn / llama-cpp-python（CUDA-only / ROCm 不稳）

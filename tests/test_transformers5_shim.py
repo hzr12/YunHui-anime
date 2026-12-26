@@ -1,0 +1,78 @@
+"""Verify the transformers-5 compatibility shim for official modeling_spark.py.
+
+This test runs in a venv that has transformers 5.x installed (e.g. .venv_tf522).
+It loads the *unmodified* official Spark model code copied into reference_downloads/spark_pkg,
+applies yunhui_anime.text.spark_hf.patch_spark_for_transformers5, then compares a tiny
+Spark forward against the reference output produced under transformers 4.57.1.
+
+Skip when the env doesn't have the official code or the reference fixture.
+"""
+from pathlib import Path
+import sys
+
+import pytest
+import torch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+SPARK_PKG = ROOT / "reference_downloads" / "spark_pkg"
+STATE = ROOT / "tests" / "spark_tiny_state.pt"
+CFG = ROOT / "tests" / "spark_tiny_cfg.pt"
+REF = ROOT / "tests" / "spark_tiny_out457.pt"
+
+def _has_transformers() -> bool:
+    try:
+        import transformers  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+pytestmark = pytest.mark.skipif(
+    not (SPARK_PKG.exists() and STATE.exists() and CFG.exists() and REF.exists() and _has_transformers()),
+    reason="Spark 5.x shim fixtures / transformers not present",
+)
+
+
+def _tiny():
+    import importlib
+    import transformers
+    sys.path.insert(0, str(ROOT / "reference_downloads"))
+    ms = importlib.import_module("spark_pkg.modeling_spark")
+    from yunhui_anime.text.spark_hf import patch_spark_for_transformers5
+    applied = patch_spark_for_transformers5(ms)
+    cfgd = torch.load(CFG, weights_only=False)
+    cfg = ms.Spark2_5Config(**{k: v for k, v in cfgd["config"].items() if k not in ("model_type",)})
+    m = ms.Spark2_5Model(cfg)
+    m.load_state_dict(torch.load(STATE, weights_only=True))
+    m.eval()
+    return m, cfgd["ids"], applied, transformers.__version__
+
+
+def test_spark_forward_matches_transformers_4_57_reference():
+    m, ids, applied, tfver = _tiny()
+    with torch.no_grad():
+        out = m(input_ids=ids).last_hidden_state
+    ref = torch.load(REF, weights_only=True)
+    assert out.shape == ref.shape
+    diff = (out - ref).abs()
+    print(f"\n[shim] transformers {tfver} applied={applied} maxdiff={float(diff.max()):.3e} "
+          f"rel={float(diff.norm()/ref.norm()):.3e}")
+    assert float(diff.max()) < 1e-4
+    assert float(diff.norm() / ref.norm()) < 1e-4
+
+
+def test_shim_noop_on_transformers_4():
+    """If transformers 4.x is installed the shim should be a no-op (returns False)."""
+    try:
+        import transformers
+    except Exception:
+        pytest.skip("no transformers")
+    major = int(transformers.__version__.split(".")[0])
+    if major >= 5:
+        pytest.skip("only meaningful on transformers 4.x")
+    import importlib
+    ms = importlib.import_module("spark_pkg.modeling_spark")
+    from yunhui_anime.text.spark_hf import patch_spark_for_transformers5
+    assert patch_spark_for_transformers5(ms) is False

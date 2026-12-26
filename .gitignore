@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv*/
+venv/
+
+# Runtime outputs & local caches
+out/
+out_test/
+assets/
+index/
+*.gguf
+*.safetensors
+*.pt
+*.pth
+
+# Local reference / downloaded third-party snippets
+reference_downloads/
+
+# Secrets & local config
+.env
+*.token
+pip_freeze_*.txt
+
+# OS
+.DS_Store
+Thumbs.db

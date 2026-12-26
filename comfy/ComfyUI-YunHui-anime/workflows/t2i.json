@@ -1,0 +1,219 @@
+{
+ "last_node_id": 6,
+ "last_link_id": 5,
+ "nodes": [
+  {
+   "id": 1,
+   "type": "YunHuiAnimeLoader",
+   "pos": [
+    100,
+    100
+   ],
+   "properties": {},
+   "widgets_values": [
+    "YunHui-anime-v0.1.safetensors",
+    "bf16"
+   ],
+   "outputs": [
+    {
+     "name": "model",
+     "type": "YUNHUI_MODEL",
+     "links": [
+      2
+     ]
+    },
+    {
+     "name": "adapter",
+     "type": "YUNHUI_CLIP",
+     "links": [
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "type": "YunHuiAnimeSparkEncode",
+   "pos": [
+    400,
+    100
+   ],
+   "properties": {},
+   "widgets_values": [
+    "a cute anime girl with silver hair, blue eyes, smile",
+    "safetensors",
+    64
+   ],
+   "inputs": [
+    {
+     "name": "adapter",
+     "type": "YUNHUI_CLIP",
+     "link": 1
+    }
+   ],
+   "outputs": [
+    {
+     "name": "conditioning",
+     "type": "YUNHUI_CONDITIONING",
+     "links": [
+      3
+     ]
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "type": "YunHuiAnimeFlowSampler",
+   "pos": [
+    700,
+    100
+   ],
+   "properties": {},
+   "widgets_values": [
+    512,
+    512,
+    30,
+    4.0,
+    3.0,
+    0,
+    1.0
+   ],
+   "inputs": [
+    {
+     "name": "model",
+     "type": "YUNHUI_MODEL",
+     "link": 2
+    },
+    {
+     "name": "conditioning",
+     "type": "YUNHUI_CONDITIONING",
+     "link": 3
+    }
+   ],
+   "outputs": [
+    {
+     "name": "latent",
+     "type": "LATENT",
+     "links": [
+      4
+     ]
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "type": "VAEDecode",
+   "pos": [
+    1000,
+    100
+   ],
+   "properties": {},
+   "widgets_values": [],
+   "inputs": [
+    {
+     "name": "samples",
+     "type": "LATENT",
+     "link": 4
+    },
+    {
+     "name": "vae",
+     "type": "VAE",
+     "link": 5
+    }
+   ],
+   "outputs": [
+    {
+     "name": "IMAGE",
+     "type": "IMAGE",
+     "links": []
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "type": "SaveImage",
+   "pos": [
+    1300,
+    100
+   ],
+   "properties": {},
+   "widgets_values": [
+    "YunHui-anime"
+   ],
+   "inputs": [
+    {
+     "name": "images",
+     "type": "IMAGE",
+     "link": null
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "type": "VAELoader",
+   "pos": [
+    1000,
+    -100
+   ],
+   "properties": {},
+   "widgets_values": [
+    "qwen_image_vae.safetensors"
+   ],
+   "outputs": [
+    {
+     "name": "VAE",
+     "type": "VAE",
+     "links": [
+      5
+     ]
+    }
+   ]
+  }
+ ],
+ "links": [
+  [
+   1,
+   1,
+   1,
+   2,
+   0,
+   "YUNHUI_CLIP"
+  ],
+  [
+   2,
+   1,
+   0,
+   3,
+   0,
+   "YUNHUI_MODEL"
+  ],
+  [
+   3,
+   2,
+   0,
+   3,
+   1,
+   "YUNHUI_CONDITIONING"
+  ],
+  [
+   4,
+   3,
+   0,
+   4,
+   0,
+   "LATENT"
+  ],
+  [
+   5,
+   6,
+   0,
+   4,
+   1,
+   "VAE"
+  ]
+ ],
+ "groups": [],
+ "config": {},
+ "extra": {},
+ "version": 0.4
+}

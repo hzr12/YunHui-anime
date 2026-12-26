@@ -1,0 +1,250 @@
+"""YunHui-anime trainer (single GPU: AMD W7900D 48GB / ROCm, 55GB RAM).
+
+Deliberately dependency-light: DiT + Adapter + (frozen) VAE + (frozen) Spark encoder
+are injectable, so the core loop is testable on CPU with tiny models/dummy data.
+
+Flow:
+    batch -> (pixel_values, input_ids, attention_mask)
+    no_grad: z0 = VAE.encode(pixel_values)            [B,16,H/8,W/8]
+             hidden = Spark.encode_ids(...)            [B,L,2048]
+    context = adapter(hidden, mask)                    [B,L,1536]
+    CFG dropout: 10% of rows -> context=0, mask=empty  (empty mask -> cross-attn output 0)
+    t ~ logit-normal, shifted by shift (3.0)
+    x_t = (1-t) z0 + t eps ; target = eps - z0
+    v = dit(x_t, t, context, mask) ; loss = MSE(v, target)
+    Muon(2D) + AdamW(1D) ; grad clip ; EMA
+"""
+from __future__ import annotations
+
+import math
+import os
+import time
+from contextlib import nullcontext
+from pathlib import Path
+
+import torch
+
+from .flow_loss import make_noisy, sample_timesteps, velocity_loss, sample
+from .optim import YunHuiOptimizer, cosine_factor
+from .ema import EMA
+
+
+class YunHuiTrainer:
+    def __init__(self, dit, adapter, vae, text_encoder, collator=None,
+                 device="cpu", amp_dtype=torch.bfloat16, grad_checkpoint=False,
+                 batch_size=2, grad_accum=1, muon_lr=0.02, adamw_lr=1e-4,
+                 weight_decay_muon=0.1, adamw_wd=0.01, warmup_steps=10, total_steps=100,
+                 shift=3.0, cfg_dropout=0.1, max_grad_norm=1.0, seed=0, out_dir="out",
+                 ema_decay=0.999, ema_sync_every=10, log_every=10, ckpt_every=50,
+                 save_ema=True, text_encoder_eval=True):
+        self.dit = dit.to(device)
+        self.adapter = adapter.to(device)
+        self.vae = vae.to(device)
+        self.text_encoder = text_encoder
+        if text_encoder is not None and hasattr(text_encoder, "to"):
+            try:
+                text_encoder.to(device)
+            except Exception:
+                pass
+        self.collator = collator
+        self.device = torch.device(device)
+        self.amp_dtype = amp_dtype
+        self.batch_size = int(batch_size)
+        self.grad_accum = int(grad_accum)
+        self.shift = float(shift)
+        self.cfg_dropout = float(cfg_dropout)
+        self.max_grad_norm = float(max_grad_norm)
+        self.total_steps = int(total_steps)
+        self.warmup_steps = int(warmup_steps)
+        self.eta_log_every = int(log_every)
+        self.ckpt_every = int(ckpt_every)
+        self.out_dir = Path(out_dir)
+        self.out_dir.mkdir(parents=True, exist_ok=True)
+        self.step = 0
+        self.epoch = 0
+        self.save_ema = save_ema
+
+        # freezing guarantees
+        self.dit.requires_grad_(True)
+        self.adapter.requires_grad_(True)
+        self.vae.requires_grad_(False)
+        if text_encoder is not None and hasattr(text_encoder, "parameters"):
+            for p in text_encoder.parameters():
+                p.requires_grad_(False)
+
+        self.dit.gradient_checkpointing = bool(grad_checkpoint)
+        self.dit.train()
+        self.adapter.train()
+
+        named = list(self.dit.named_parameters()) + [
+            ("adapter." + k, v) for k, v in self.adapter.named_parameters() if v.requires_grad
+        ]
+        # named_parameters on dit includes all; only trainable used
+        self.opt = YunHuiOptimizer(
+            [(k, v) for k, v in named if v.requires_grad],
+            muon_lr=muon_lr, adamw_lr=adamw_lr, muon_wd=weight_decay_muon, adamw_wd=adamw_wd)
+        self.ema = EMA([v for k, v in named if v.requires_grad], decay=ema_decay,
+                       device="cpu", dtype=torch.float32, sync_every=ema_sync_every)
+
+        self.generator = torch.Generator(device="cpu")
+        self.generator.manual_seed(seed)
+        self._loss_acc = 0.0
+        self._loss_count = 0
+
+    # ------------------------------------------------------------------
+    def _to_device(self, batch):
+        out = {}
+        if isinstance(batch, dict):
+            for k, v in batch.items():
+                out[k] = v.to(self.device) if torch.is_tensor(v) else v
+        return out
+
+    def _encode_latents_and_text(self, batch):
+        """Frozen encoders. Returns z0 [B,16,h,w] and context [B,L,1536]+mask."""
+        pixel = batch["pixel_values"].to(self.device)
+        input_ids = batch["input_ids"].to(self.device)
+        attn_mask = batch["attention_mask"].to(self.device)
+        with torch.no_grad():
+            z0 = self.vae.encode(pixel)
+        if self.text_encoder is not None:
+            with torch.no_grad():
+                hidden = self.text_encoder.encode_ids(input_ids, attn_mask)
+            if hidden.dim() == 3:
+                ctx = self.adapter(hidden, attn_mask.bool())
+            else:
+                ctx = hidden
+        else:  # tests: batch already has context
+            ctx = batch["context"].to(self.device)
+            attn_mask = batch.get("context_mask", attn_mask).to(self.device)
+        return z0, ctx, attn_mask.bool()
+
+    def _drop_cfg(self, ctx, mask):
+        if self.cfg_dropout <= 0:
+            return ctx, mask
+        b = ctx.shape[0]
+        drop = torch.rand(b, generator=self.generator) < self.cfg_dropout
+        if drop.any():
+            ctx = ctx.clone()
+            mask = mask.clone()
+            ctx[drop] = 0.0
+            mask[drop] = False
+        return ctx, mask
+
+    def training_step(self, batch) -> float:
+        batch = self._to_device(batch)
+        z0, ctx, mask = self._encode_latents_and_text(batch)
+        ctx, mask = self._drop_cfg(ctx, mask)
+        b = z0.shape[0]
+        t = sample_timesteps(b, z0.device, shift=self.shift, generator=self.generator)
+        x_t, eps, target = make_noisy(z0.float() if self.amp_dtype == torch.float32 else z0, t)
+        # autocast: model params are fp32/bf16 per dtype; use autocast only for cuda bf16/fp16
+        use_amp = self.device.type == "cuda" and self.amp_dtype in (torch.bfloat16, torch.float16)
+        ac = torch.autocast("cuda", dtype=self.amp_dtype) if use_amp else nullcontext()
+        with ac:
+            v = self.dit(x_t, t, ctx.to(x_t.dtype), mask)
+            loss = velocity_loss(v.float(), target.float())
+        return loss
+
+    def _zero_grad(self):
+        self.opt.zero_grad(set_to_none=True)
+
+    def fit_step(self, batches) -> float:
+        """One optimizer step over `batches` (grad-accumulated)."""
+        self._zero_grad()
+        total = 0.0
+        n = 0
+        for batch in batches:
+            loss = self.training_step(batch) / self.grad_accum
+            loss.backward()
+            total += float(loss.detach().cpu())
+            n += 1
+        grad_norm = None
+        if self.max_grad_norm and self.max_grad_norm > 0:
+            gn = torch.nn.utils.clip_grad_norm_(
+                [p for p in list(self.dit.parameters()) + list(self.adapter.parameters())
+                 if p.requires_grad], self.max_grad_norm)
+            grad_norm = float(gn)
+        # schedule (linear warmup then cosine on base lr)
+        factor = cosine_factor(self.step, self.total_steps, self.warmup_steps)
+        self.opt.scale_lrs(factor)
+        self.opt.step()
+        self.step += 1
+        self.ema.update()
+        self._loss_acc += total
+        self._loss_count += 1
+        return total
+
+    # ------------------------------------------------------------------
+    def trainable_state(self) -> dict:
+        sd = {}
+        for k, v in self.dit.state_dict().items():
+            sd["dit." + k] = v.detach().to("cpu", torch.bfloat16)
+        for k, v in self.adapter.state_dict().items():
+            sd["adapter." + k] = v.detach().to("cpu", torch.bfloat16)
+        return sd
+
+    def ema_state(self) -> dict:
+        sd = {}
+        for (k, _), s in zip([(k, v) for k, v in list(self.dit.named_parameters()) +
+                              [("adapter." + k, v) for k, v in self.adapter.named_parameters()]
+                              if v.requires_grad], self.ema.shadow):
+            sd[k] = s.detach().to("cpu", torch.bfloat16)
+        return sd
+
+    def state_dict(self) -> dict:
+        import base64
+        st = self.generator.get_state()
+        rng_b64 = base64.b64encode(st.numpy().tobytes()).decode("ascii") if st.numel() else ""
+        return {"step": self.step, "epoch": self.epoch, "rng_b64": rng_b64}
+
+    def save(self, out_dir=None, step=None) -> dict:
+        from .checkpoint import save_checkpoint
+        out_dir = Path(out_dir or self.out_dir / f"ckpt-{self.step if step is None else step}")
+        meta = save_checkpoint(
+            out_dir, model_state=self.trainable_state(),
+            step=self.step if step is None else step, trainer_state=self.state_dict(),
+            optimizer_state=self.opt.state_dict(),
+            ema_state=self.ema_state() if self.save_ema else None,
+            extra_meta={"model_name": getattr(self.dit.config, "model_name", "YunHui-anime")})
+        return meta
+
+    def load(self, ckpt_dir: str, load_ema: bool = False):
+        from safetensors.torch import load_file
+        import json
+        ckpt_dir = Path(ckpt_dir)
+        sd = load_file(str(ckpt_dir / "model.safetensors"))
+        dit_sd = self.dit.state_dict()
+        ad_sd = self.adapter.state_dict()
+        for k in list(sd.keys()):
+            if k.startswith("dit."):
+                dit_sd[k[4:]] = sd.pop(k).to(dit_sd[k[4:]].dtype)
+            elif k.startswith("adapter."):
+                ad_sd[k[8:]] = sd.pop(k).to(ad_sd[k[8:]].dtype)
+        self.dit.load_state_dict(dit_sd)
+        self.adapter.load_state_dict(ad_sd)
+        ts = json.loads((ckpt_dir / "trainer_state.json").read_text())
+        self.step = int(ts.get("step", 0))
+        self.epoch = int(ts.get("epoch", 0))
+        if ts.get("rng_b64"):
+            try:
+                import base64
+                raw = base64.b64decode(ts["rng_b64"])
+                self.generator.set_state(torch.frombuffer(bytearray(raw), dtype=torch.uint8).clone())
+            except Exception:
+                pass
+        if load_ema and (ckpt_dir / "ema.safetensors").exists():
+            pass  # for inference you'd load EMA into the model (see export tools)
+        return ts
+
+    # ------------------------------------------------------------------
+    def run(self, batches_iter):
+        """Simple loop: `batches_iter` yields pre-formed list (length grad_accum) of batches."""
+        t0 = time.time()
+        for step_batches in batches_iter:
+            loss = self.fit_step(step_batches)
+            if self.step % self.eta_log_every == 0:
+                print(f"[train] step {self.step} loss {loss:.4f} elapsed {time.time()-t0:.1f}s")
+            if self.ckpt_every and self.step % self.ckpt_every == 0:
+                print(f"[train] saving ckpt at {self.step}")
+                self.save()
+        return self.step

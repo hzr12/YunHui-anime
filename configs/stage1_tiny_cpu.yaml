@@ -1,0 +1,31 @@
+# Stage 0/1: CPU smoke / overfit — tiny model, dummy data (no downloads)
+model:
+  name: YunHui-anime
+  hidden_size: 128
+  depth: 2
+  num_heads: 4
+  mlp_hidden: 256
+  context_dim: 128
+  adaln_hidden: 32
+  patch_size: 2
+  in_channels: 16
+adapter:
+  input_dim: 2048
+  hidden_dim: 256
+  layers: 1
+  num_heads: 4
+  mlp_hidden: 512
+  out_dim: 128
+train:
+  device: cpu
+  amp_dtype: bfloat16
+  batch_size: 2
+  grad_accum: 1
+  total_steps: 100
+  warmup_steps: 10
+  muon_lr: 0.02
+  adamw_lr: 0.0001
+  shift: 3.0
+  cfg_dropout: 0.1
+  out_dir: out/tiny_cpu
+  ckpt_every: 50
