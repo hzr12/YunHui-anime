@@ -55,10 +55,12 @@ class PrettyProgress:
         self._t0 = time.monotonic()
 
     def set(self, step: int, *, loss: float, lr_muon: float, index_pct: str = "-",
-            samples: int | None = None):
+            samples: int | None = None, grad_norm: float | None = None):
         rate = self.pbar.format_dict.get("rate") or 0.0
         eta = (self.total - step) / rate if rate > 0 else 0.0
         parts = [f"loss {loss:.4f}", f"lr {lr_muon:.3g}", f"idx {index_pct}"]
+        if grad_norm is not None:
+            parts.insert(0, f"gn {grad_norm:.2f}")
         if samples is not None:
             parts.insert(0, f"img {samples:,}")
         sep = f" {self.ANSI['dim']}·{self.ANSI['reset']} " if self.use_color else " · "

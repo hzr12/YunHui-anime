@@ -286,7 +286,8 @@ def real_loop(cfg: dict, trainer, args):
         lrs = [g["lr"] for g in trainer.opt.param_groups]
         pbar.set(trainer.step, loss=loss,
                  lr_muon=lrs[0] if lrs else 0.0,
-                 index_pct=f"{ds.index.progress:.0%}" if hasattr(ds, "index") else "-")
+                 index_pct=f"{ds.index.progress:.0%}" if hasattr(ds, "index") else "-",
+                 grad_norm=getattr(trainer, "_last_grad_norm", None))
         if trainer.step % trainer.eta_log_every == 0:
             print(f"[train] step {trainer.step}/{trainer.total_steps} loss {loss:.4f} "
                   f"lr {trainer.opt.lr_now:.3g}", flush=True)

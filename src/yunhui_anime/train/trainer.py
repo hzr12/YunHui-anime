@@ -205,6 +205,7 @@ class YunHuiTrainer:
             [p for p in list(self.dit.parameters()) + list(self.adapter.parameters())
              if p.requires_grad], self.max_grad_norm) if self.max_grad_norm and self.max_grad_norm > 0 else None
         grad_norm = float(gn) if gn is not None else None
+        self._last_grad_norm = grad_norm
         if bad or (grad_norm is not None and not math.isfinite(grad_norm)):
             if not getattr(self, "_nan_reported", False):
                 self._nan_reported = True
