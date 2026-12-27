@@ -55,6 +55,11 @@ export INCLUDE_ESSENCE="${INCLUDE_ESSENCE:-1}"
 export NL_RATIO="${NL_RATIO:-0.35}"
 export NL_E621_RATIO="${NL_E621_RATIO:-0.15}"
 export SWANLAB_MODE="${SWANLAB_MODE:-local}"
+
+# >>> 在此填入你的 ModelScope 凭证（也可在 shell 中先 export，优先级更高）<<<
+export MODELSCOPE_TOKEN="${MODELSCOPE_TOKEN:-ms-}"
+export YH_CLOUD_REPO="${YH_CLOUD_REPO:-}"
+
 export PYTHONPATH="$ROOT_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
 
 log() { printf '\033[1;36m[run]\033[0m %s\n' "$*"; }
@@ -102,8 +107,8 @@ fi
 # ------------------------------------------------------------------------------
 # 2. Cloud credentials (ModelScope repo is auto-created on first upload)
 # ------------------------------------------------------------------------------
-[[ -n "${MODELSCOPE_TOKEN:-}" ]] || die "set MODELSCOPE_TOKEN (modelscope.cn/my/myaccesstoken)"
-[[ -n "${YH_CLOUD_REPO:-}" ]] || die "set YH_CLOUD_REPO=<user>/YunHui-anime"
+[[ -n "${MODELSCOPE_TOKEN:-}" && "${MODELSCOPE_TOKEN}" != "ms-" ]] || die "fill MODELSCOPE_TOKEN in run.sh or export a real token"
+[[ -n "${YH_CLOUD_REPO:-}" ]] || die "fill YH_CLOUD_REPO in run.sh (e.g. <user>/YunHui-anime)"
 
 # ------------------------------------------------------------------------------
 # 3. Frozen base weights (~3.7 GB on disk; skipped if already present)

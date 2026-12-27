@@ -30,9 +30,11 @@ def patch_transformers5_tied_keys() -> bool:
         from transformers.modeling_utils import PreTrainedModel
     except ImportError:
         return False
+    orig = getattr(PreTrainedModel, "get_expanded_tied_weights_keys", None)
+    if orig is None:
+        return False  # transformers 4.x has no such method and needs no shim
     if getattr(PreTrainedModel, "_yh_tied_keys_shim", False):
         return False
-    orig = PreTrainedModel.get_expanded_tied_weights_keys
 
     def _safe_get_expanded_tied_weights_keys(self, *args, **kwargs):
         tm = getattr(self, "_tied_weights_keys", None)
