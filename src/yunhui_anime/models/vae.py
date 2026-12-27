@@ -69,13 +69,15 @@ class QwenImageVAE(nn.Module):
         # Use the deterministic posterior MEAN (== DiagonalGaussianDistribution.mode),
         # NOT .latents which is mean + std * randn (random sample).  Random sampling
         # inflates z0 variance and blows up the flow-matching loss (~24 vs ~2).
+        if isinstance(enc, torch.Tensor):
+            # Raw encoder output [B, 32, 1, h, w]: first 16 = mean, last 16 = logvar.
+            return enc[:, :16]
         if hasattr(enc, "mean") and hasattr(enc, "std"):
             return enc.mean
-        if isinstance(enc, torch.Tensor):
-            return enc
         if hasattr(enc, "latents"):
             return enc.latents
-        return enc.mode()
+        m = enc.mode()
+        return m[0] if isinstance(m, tuple) else m
 
     @staticmethod
     def _blend_weight(h: int, w: int, overlap: int, device, dtype) -> torch.Tensor:
@@ -106,7 +108,7 @@ class QwenImageVAE(nn.Module):
         overlap = 8  # latent-space overlap for smooth blending
 
         if not use_tiling:
-            z = self._encode_full(x.unsqueeze(2))[:, :, 0][:, :16]  # keep mean (16ch)
+            z = self._encode_full(x.unsqueeze(2))[:, :, 0]  # keep mean (16ch)
         else:
             lh, lw = h // ps, w // ps
             th_lat, tw_lat = tile // ps, tile // ps
@@ -122,7 +124,7 @@ class QwenImageVAE(nn.Module):
                         mode="replicate")
                     if hasattr(self.model, "clear_cache"):
                         self.model.clear_cache()
-                    zt = self._encode_full(patch.unsqueeze(2))[:, :, 0][:, :16]  # [B,16,th_lat,tw_lat]
+                    zt = self._encode_full(patch.unsqueeze(2))[:, :, 0]  # [B,16,th_lat,tw_lat]
                     if acc is None:
                         acc = torch.zeros((b, zt.shape[1], lh, lw), device=x.device, dtype=torch.float32)
                         wsum = torch.zeros((lh, lw), device=x.device, dtype=torch.float32)
