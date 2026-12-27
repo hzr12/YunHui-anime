@@ -311,8 +311,7 @@ class YunHuiTrainer:
                     key = f"{idx}.{suffix}"
                     if key in asd:
                         st[suffix] = asd[key].to(p_.device, dtype=p_.dtype)
-                if "step" in asd:
-                    st["step"] = int(asd["step"].reshape(-1)[0].item())
+                st["step"] = asd["step"].reshape(-1)[0].clone() if "step" in asd else torch.tensor(float(self.step))
         if load_ema and (ckpt_dir / "ema.safetensors").exists():
             esd = load_file(str(ckpt_dir / "ema.safetensors"))
             named = [k for k, v in list(self.dit.named_parameters()) +

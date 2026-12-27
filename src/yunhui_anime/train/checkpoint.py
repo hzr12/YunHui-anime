@@ -68,6 +68,10 @@ def save_checkpoint(out_dir: str | os.PathLike, *, model_state: dict, step: int,
                 for sk, sv in v.items():
                     if torch.is_tensor(sv):
                         asd[f"{k}.{sk}"] = sv.detach().cpu()
+            # torch>=2.12 AdamW requires state["step"] on every param; store it as a 1-elem tensor
+            step_val = next((v.get("step") for v in adamw.get("state", {}).values() if "step" in v), None)
+            if step_val is not None and "step" not in asd:
+                asd["step"] = torch.tensor([float(step_val)], dtype=torch.float32)
             save_file_atomic(asd, out_dir / "optimizer_adamw.safetensors")
         # param_groups metadata (no tensors)
         pg = {"muon": [{"lr": g.get("lr"), "wd": g.get("weight_decay"), "momentum": g.get("momentum")}

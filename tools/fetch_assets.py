@@ -28,17 +28,20 @@ SPARK_PATTERNS = ["*.json", "*.py", "*.jinja", "*.txt",
 
 
 def fetch_modelscope(out: Path, skip_spark: bool, skip_vae: bool):
+    import inspect
     from modelscope import snapshot_download
     endpoint = os.environ.get("MODELSCOPE_ENDPOINT", "https://modelscope.cn")
+    kw = {"endpoint": endpoint} if "endpoint" in inspect.signature(snapshot_download).parameters else {}
+    if "revision" in inspect.signature(snapshot_download).parameters and "revision" not in kw:
+        pass
     if not skip_spark:
         d = snapshot_download(model_id=SPARK_REPO, allow_patterns=SPARK_PATTERNS,
-                              local_dir=str(out / "spark"), endpoint=endpoint)
+                              local_dir=str(out / "spark"), **kw)
         print("[fetch:ms] Spark ->", d, flush=True)
     if not skip_vae:
-        # snapshot_download mirrors the repo directory structure; grab only vae/
         d = snapshot_download(model_id=QWEN_REPO,
                               allow_patterns=["vae/config.json", "vae/diffusion_pytorch_model.safetensors"],
-                              local_dir=str(out / "qwen_image"), endpoint=endpoint)
+                              local_dir=str(out / "qwen_image"), **kw)
         print("[fetch:ms] VAE ->", d, flush=True)
         src = out / "qwen_image" / "vae"
         assert (src / "config.json").exists() and (src / "diffusion_pytorch_model.safetensors").exists(), \
