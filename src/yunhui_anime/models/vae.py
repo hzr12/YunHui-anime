@@ -66,12 +66,15 @@ class QwenImageVAE(nn.Module):
             enc = enc.latent_dist
         if isinstance(enc, (tuple, list)):
             enc = enc[0]
-        # DiagonalGaussianDistribution has both .mode() and .latents; a plain
-        # Tensor has .mode() (the statistics method), so check .latents first.
-        if hasattr(enc, "latents"):
-            return enc.latents
+        # Use the deterministic posterior MEAN (== DiagonalGaussianDistribution.mode),
+        # NOT .latents which is mean + std * randn (random sample).  Random sampling
+        # inflates z0 variance and blows up the flow-matching loss (~24 vs ~2).
+        if hasattr(enc, "mean") and hasattr(enc, "std"):
+            return enc.mean
         if isinstance(enc, torch.Tensor):
             return enc
+        if hasattr(enc, "latents"):
+            return enc.latents
         return enc.mode()
 
     @staticmethod
