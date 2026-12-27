@@ -47,7 +47,7 @@ train:
   shift: 3.0
   cfg_dropout: 0.1
   ema_decay: 0.999
-  ema_sync_every: 10
+  ema_sync_every: 50
   log_every: 10
   ckpt_every: 500
   ckpt_minutes: 0               # 0 = disable time-based saving; only ckpt_every steps

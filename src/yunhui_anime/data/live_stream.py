@@ -83,31 +83,64 @@ class LiveTrainingStream:
     def _essence_shard_url(self, shard: int) -> str:
         return f"{MIRROR}/datasets/{ESSENCE_REPO}/resolve/main/train-{shard:06d}.tar"
 
-    def _get_stream(self, url: str):
-        r = self._session.get(url, stream=True, timeout=120)
-        r.raise_for_status()
-        it = r.iter_content(1 << 20)
-        buf = b""
+    def _get_stream(self, url: str, resume_from: int = 0):
+        """HTTP stream with automatic Range resume on mid-stream disconnects.
+
+        ~1.6GB tar shards occasionally break after hundreds of MB with
+        ChunkedEncodingError / IncompleteRead.  We resume from the exact byte
+        position already delivered using `Range: bytes=N-`, so no bytes are
+        re-downloaded and tarfile never sees a truncated stream.
+        """
+        def _open(start: int):
+            headers = {"Range": f"bytes={start}-"} if start > 0 else None
+            rr = self._session.get(url, stream=True, timeout=120, headers=headers)
+            rr.raise_for_status()
+            return rr, rr.iter_content(1 << 20)
+
+        r, it = _open(resume_from)
+        state = {"pos": resume_from, "retries": 0, "r": r}
 
         class S(io.RawIOBase):
             def readable(self):
                 return True
 
+            def _resume(self):
+                state["retries"] += 1
+                if state["retries"] > 6:
+                    raise RuntimeError("too many stream resumes")
+                try:
+                    state["r"].close()
+                except Exception:
+                    pass
+                nonlocal it
+                state["r"], it = _open(state["pos"])
+
             def read(self, n=-1):
-                nonlocal buf
+                nonlocal it
                 if n is None or n < 0:
-                    chunks = [buf]
-                    buf = b""
-                    for c in it:
-                        chunks.append(c)
+                    chunks = []
+                    while True:
+                        try:
+                            c = next(it)
+                            chunks.append(c)
+                            state["pos"] += len(c)
+                        except StopIteration:
+                            break
+                        except Exception:
+                            self._resume()
                     return b"".join(chunks)
-                while len(buf) < n:
+                out = bytearray()
+                while len(out) < n:
                     try:
-                        buf += next(it)
+                        c = next(it)
+                        use = c[:n - len(out)]
+                        out += use
+                        state["pos"] += len(use)
                     except StopIteration:
                         break
-                out, buf = buf[:n], buf[n:]
-                return out
+                    except Exception:
+                        self._resume()
+                return bytes(out)
         return S()
 
     def _decode_img(self, data: bytes):

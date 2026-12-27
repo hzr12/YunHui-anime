@@ -37,7 +37,8 @@ class YunHuiTrainer:
                  weight_decay_muon=0.1, adamw_wd=0.01, warmup_steps=10, total_steps=100,
                  shift=3.0, cfg_dropout=0.1, max_grad_norm=1.0, seed=0, out_dir="out",
                  ema_decay=0.999, ema_sync_every=10, log_every=10, ckpt_every=50,
-                 save_ema=True, text_encoder_eval=True):
+                 save_ema=True, text_encoder_eval=True,
+                 compile_dit: bool = False, force_flash_sdpa: bool = False):
         self.dit = dit.to(device)
         self.adapter = adapter.to(device)
         self.vae = vae.to(device)
@@ -74,12 +75,20 @@ class YunHuiTrainer:
                 p.requires_grad_(False)
 
         self.dit.gradient_checkpointing = bool(grad_checkpoint)
+        self._force_flash_sdpa = bool(force_flash_sdpa)
+        if self._force_flash_sdpa:
+            self.dit._force_flash_sdpa = True
+        if compile_dit and not grad_checkpoint:
+            # Opt-in: compile only with grad_checkpoint=False (checkpointed recompute
+            # + torch.compile on ROCm is not yet validated).
+            self.dit = torch.compile(self.dit, mode="reduce-overhead", dynamic=True)
         self.dit.train()
         self.adapter.train()
 
         named = list(self.dit.named_parameters()) + [
             ("adapter." + k, v) for k, v in self.adapter.named_parameters() if v.requires_grad
         ]
+        self._trainable_params = [p for _, p in named if p.requires_grad]
         # named_parameters on dit includes all; only trainable used
         self.opt = YunHuiOptimizer(
             [(k, v) for k, v in named if v.requires_grad],
@@ -157,6 +166,9 @@ class YunHuiTrainer:
         # sdpa_kernel() around checkpointed recomputation triggers a torch 2.16
         # CheckpointError (CPU/CUDA metadata mismatch on internal int64 scalars).
         # With grad_checkpoint=False (default) this backend is stable on ROCm.
+        if getattr(self, "_force_flash_sdpa", False):
+            base = getattr(self.dit, "_orig_mod", self.dit)
+            base._force_flash_sdpa = True
         with ac:
             v = self.dit(x_t, t, ctx.to(x_t.dtype), mask)
             if "pixel_mask" in batch:
@@ -218,8 +230,7 @@ class YunHuiTrainer:
             total += float(loss.detach().cpu())
             n += 1
         gn = torch.nn.utils.clip_grad_norm_(
-            [p for p in list(self.dit.parameters()) + list(self.adapter.parameters())
-             if p.requires_grad], self.max_grad_norm) if self.max_grad_norm and self.max_grad_norm > 0 else None
+            self._trainable_params, self.max_grad_norm) if self.max_grad_norm and self.max_grad_norm > 0 else None
         grad_norm = float(gn) if gn is not None else None
         self._last_grad_norm = grad_norm
         if bad or (grad_norm is not None and not math.isfinite(grad_norm)):

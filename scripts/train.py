@@ -254,7 +254,35 @@ def real_loop(cfg: dict, trainer, args):
                                  nl_e621_ratio=(float(nl_e621) if nl_e621 is not None else None))
     coll = Collator(tokenizer=trainer.text_encoder.tokenizer,
                     max_length=xcfg.get("text_max_length", 64))
-    it = iter(ds)
+    # Prefetch samples on a background thread so network Range reads + PIL decode
+    # overlap with GPU compute (mathematically identical sample order).
+    import queue, threading
+    _SENTINEL = object()
+    _q = queue.Queue(maxsize=max(4, 2 * trainer.grad_accum))
+    _base_it = iter(ds)
+    _err_box = []
+
+    def _prefetch_worker():
+        try:
+            for _s in _base_it:
+                _q.put(_s)
+        except BaseException as _e:
+            _err_box.append(_e)
+        finally:
+            _q.put(_SENTINEL)
+
+    _t = threading.Thread(target=_prefetch_worker, name="data-prefetch", daemon=True)
+    _t.start()
+
+    def _next_sample():
+        _item = _q.get()
+        if _item is _SENTINEL:
+            if _err_box:
+                raise _err_box[0]
+            raise StopIteration
+        return _item
+
+    it = _next_sample  # callable, not iterator; use it() below
     grad_accum = trainer.grad_accum
     done = False
 
@@ -267,7 +295,7 @@ def real_loop(cfg: dict, trainer, args):
             samples = []
             for _ in range(trainer.batch_size):
                 try:
-                    s = next(it)
+                    s = it()
                 except StopIteration:
                     done = True
                     break
@@ -355,6 +383,8 @@ def main():
         shift=tcfg.get("shift", 3.0), cfg_dropout=tcfg.get("cfg_dropout", 0.1),
         out_dir=tcfg.get("out_dir", "out/run"), ckpt_every=tcfg.get("ckpt_every", 500),
         log_every=tcfg.get("log_every", 10), ema_sync_every=tcfg.get("ema_sync_every", 10),
+        compile_dit=bool(tcfg.get("compile_dit", False)),
+        force_flash_sdpa=bool(tcfg.get("force_flash_sdpa", False)),
     )
     resume = _resolve_resume(args, tr)
     if resume:

@@ -162,6 +162,7 @@ class DiTBlock(nn.Module):
         self.adaln_out = nn.Linear(r, 6 * d, bias=False)
         nn.init.zeros_(self.adaln_out.weight)  # AdaLN-Zero: start as identity
         self.act = nn.SiLU()
+        self._force_flash_sdpa = False
 
     def _self_attn(self, x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
         b, n, d = x.shape
@@ -175,7 +176,12 @@ class DiTBlock(nn.Module):
         if self.use_qk_norm:
             q = _rms_norm_nograd(q, self.norm_eps)
             k = _rms_norm_nograd(k, self.norm_eps)
-        out = F.scaled_dot_product_attention(q, k, v)
+        if getattr(self, "_force_flash_sdpa", False):
+            from torch.nn.attention import sdpa_kernel, SDPBackend
+            with sdpa_kernel(SDPBackend.FLASH_ATTENTION):
+                out = F.scaled_dot_product_attention(q, k, v)
+        else:
+            out = F.scaled_dot_product_attention(q, k, v)
         out = out.transpose(1, 2).reshape(b, n, d)
         return self.attn_out(out)
 
