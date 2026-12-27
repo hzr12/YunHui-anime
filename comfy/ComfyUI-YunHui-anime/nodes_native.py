@@ -320,8 +320,10 @@ class YunHuiAnimeLoader:
         load_device = mm.get_torch_device()
         offload_device = mm.unet_offload_device()
         base_model = YunHuiBaseModel.create(dit, shift=shift, dtype=dtype_t, device=load_device)
-        patcher = cmp.ModelPatcher(base_model, load_device=load_device, offload_device=offload_device)
+        model = cmp.ModelPatcher(base_model, load_device=load_device, offload_device=offload_device)
         # In ComfyUI, a MODEL output is a ModelPatcher wrapping BaseModel.
+        print(f"[YunHuiAnimeLoader] load_device={load_device} offload_device={offload_device} "
+              f"dit_dtype={next(dit.parameters()).dtype} params={sum(p.numel() for p in dit.parameters())/1e9:.3f}B", flush=True)
 
         # Frozen Spark text encoder + our trained adapter exposed as official CLIP
         spark_assets = Path(os.environ.get("YUNHUI_ASSETS", "")) if os.environ.get("YUNHUI_ASSETS") else None
