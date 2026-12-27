@@ -41,7 +41,7 @@ train:
   muon_lr: 0.02
   adamw_lr: 0.0001
   warmup_steps: 1000
-  total_steps: 190000
+  total_steps: 1057700      # 1,057,700 * grad_accum 8 = 8,461,600 sample presentations (~1 full pass over 5.5M tag + 35% NL)
   shift: 3.0
   cfg_dropout: 0.1
   ema_decay: 0.999
