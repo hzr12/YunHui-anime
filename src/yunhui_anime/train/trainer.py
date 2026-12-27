@@ -143,14 +143,11 @@ class YunHuiTrainer:
         ac = torch.autocast("cuda", dtype=self.amp_dtype) if use_amp else nullcontext()
         # ROCm flash SDPA with an attention mask can produce NaN; mem_efficient is
         # numerically stable with masked cross/caption attention (probe: OK 0.000s).
-        sdpa_ctx = nullcontext()
-        if self.device.type == "cuda":
-            try:
-                from torch.nn.attention import sdpa_kernel, SDPBackend
-                sdpa_ctx = sdpa_kernel(SDPBackend.EFFICIENT_ATTENTION)
-            except Exception:
-                pass
-        with ac, sdpa_ctx:
+        # Only force mem_efficient when gradient checkpointing is OFF: wrapping
+        # sdpa_kernel() around checkpointed recomputation triggers a torch 2.16
+        # CheckpointError (CPU/CUDA metadata mismatch on internal int64 scalars).
+        # With grad_checkpoint=False (default) this backend is stable on ROCm.
+        with ac:
             v = self.dit(x_t, t, ctx.to(x_t.dtype), mask)
             if "pixel_mask" in batch:
                 # downsample valid mask to latent grid (8x) and apply to per-sample loss

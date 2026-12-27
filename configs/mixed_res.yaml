@@ -35,7 +35,7 @@ data:
 train:
   device: cuda
   amp_dtype: bfloat16
-  grad_checkpoint: true
+  grad_checkpoint: true           # keep; sdpa_kernel wrapper removed (fixes torch 2.16 CheckpointError)
   batch_size: 1
   grad_accum: 8
   muon_lr: 0.0005             # scaled down from 0.02 for effective batch 8 (Muon lr ~ sqrt(batch))
