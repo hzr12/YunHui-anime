@@ -212,7 +212,7 @@ class _YunHuiTokenizer:
 # --------------------------------------------------------------- loader nodes
 def _resolve_model_path(name: str, model_type: str) -> Path:
     base = Path(os.environ.get("COMFYUI_MODELS", Path(os.getcwd()) / "models"))
-    candidates = [base / model_type / name, base / name]
+    candidates = [base / model_type / name, base / "unet" / name, base / name]
     for c in candidates:
         if c.exists():
             return c
@@ -229,6 +229,8 @@ class YunHuiAnimeLoader:
 
     @classmethod
     def INPUT_TYPES(cls):
+        # Note: ComfyUI's frontend displays an "UNKNOWN" label for custom node
+        # widgets (benign — the node works; widget labels come from display_name).
         names = []
         base = Path(os.environ.get("COMFYUI_MODELS", Path(os.getcwd()) / "models"))
         for d in ("diffusion_models", "unet", ""):
@@ -238,7 +240,7 @@ class YunHuiAnimeLoader:
         if not names:
             names = ["YunHui-anime-v0.1-Q4_K_M.gguf", "YunHui-anime-v0.1.safetensors"]
         return {"required": {
-            "model_name": (names,),
+            "model_name": (names, {"tooltip": "YunHui-anime .gguf or .safetensors in ComfyUI/models/diffusion_models/"}),
             "dtype": (["bfloat16", "float16", "float32"],),
             "shift": ("FLOAT", {"default": 3.0, "min": 0.5, "max": 10.0, "step": 0.1}),
         }}

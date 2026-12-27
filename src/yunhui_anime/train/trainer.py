@@ -291,15 +291,32 @@ class YunHuiTrainer:
         import json
         ckpt_dir = Path(ckpt_dir)
         sd = load_file(str(ckpt_dir / "model.safetensors"))
-        dit_sd = self.dit.state_dict()
-        ad_sd = self.adapter.state_dict()
-        for k in list(sd.keys()):
-            if k.startswith("dit."):
-                dit_sd[k[4:]] = sd.pop(k).to(dit_sd[k[4:]].dtype)
-            elif k.startswith("adapter."):
-                ad_sd[k[8:]] = sd.pop(k).to(ad_sd[k[8:]].dtype)
-        self.dit.load_state_dict(dit_sd)
-        self.adapter.load_state_dict(ad_sd)
+        # Accept both prefixed ("dit.*"/"adapter.*") and bare DiT keys from
+        # older/exported checkpoints.
+        dit_sd = {k[4:]: sd.pop(k) for k in list(sd) if k.startswith("dit.")}
+        ad_sd = {k[8:]: sd.pop(k) for k in list(sd) if k.startswith("adapter.")}
+        if not dit_sd:  # bare DiT keys, e.g. "blocks.0.adaln_in.weight"
+            for k in list(sd):
+                if not k.startswith("adapter."):
+                    dit_sd[k] = sd.pop(k)
+        cur_d = self.dit.state_dict()
+        cur_a = self.adapter.state_dict()
+        for k, v in list(dit_sd.items()):
+            if k in cur_d:
+                dit_sd[k] = v.to(cur_d[k].dtype)
+            else:
+                dit_sd.pop(k)
+        for k, v in list(ad_sd.items()):
+            if k in cur_a:
+                ad_sd[k] = v.to(cur_a[k].dtype)
+            else:
+                ad_sd.pop(k)
+        missing_d = self.dit.load_state_dict(dit_sd, strict=False)
+        missing_a = self.adapter.load_state_dict(ad_sd, strict=False)
+        print(f"[resume] loaded model: dit missing/unexpected="
+              f"{len(missing_d.missing_keys)}/{len(missing_d.unexpected_keys)}, "
+              f"adapter missing/unexpected={len(missing_a.missing_keys)}/{len(missing_a.unexpected_keys)}",
+              flush=True)
         ts = json.loads((ckpt_dir / "trainer_state.json").read_text())
         self.step = int(ts.get("step", 0))
         self.epoch = int(ts.get("epoch", 0))
