@@ -58,7 +58,6 @@ def build_model(cfg: dict):
 
 def smoke_dummy(trainer, steps: int, gpt_like_tokens: int = 12):
     """Tiny random batch so the loop can be exercised without weights/data."""
-    from yunhui_anime.testing import DummyVAE, DummySpark
     b = {"pixel_values": torch.randn(2, 3, 64, 64),
          "input_ids": torch.randint(0, 64, (2, gpt_like_tokens)),
          "attention_mask": torch.ones(2, gpt_like_tokens, dtype=torch.long)}
@@ -319,8 +318,13 @@ def main():
     dit, adapter = build_model(cfg)
 
     if args.smoke_dummy:
+        from yunhui_anime.testing import DummyVAE, DummySpark
         from yunhui_anime.train.trainer import YunHuiTrainer
-        tr = YunHuiTrainer(dit, adapter, None, None, device="cpu",
+        # The dummy encoders match the tiny smoke config's dimensions.  Passing
+        # None here used to crash on vae.to(device) before the first step.
+        vae = DummyVAE()
+        spark = DummySpark(dim=cfg.get("adapter", {}).get("input_dim", 64))
+        tr = YunHuiTrainer(dit, adapter, vae, spark, device="cpu",
                            amp_dtype=torch.float32, total_steps=tcfg.get("total_steps", 20),
                            warmup_steps=tcfg.get("warmup_steps", 5), ckpt_every=0,
                            out_dir=str(Path(args.assets) / "smoke_run"))
