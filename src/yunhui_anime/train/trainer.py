@@ -163,7 +163,7 @@ class YunHuiTrainer:
                 # downsample valid mask to latent grid (8x) and apply to per-sample loss
                 pm = batch["pixel_mask"]
                 lat_m = F.interpolate(pm.to(z0.device), size=z0.shape[-2:], mode="area")
-                lat_m = (lat_m > 0.5).float()  # [B,1,h,w]
+                lat_m = (lat_m > 0.5).float().expand_as(v)  # [B,16,h,w] broadcast over all latent channels
                 err = (v.float() - target.float()).pow(2) * lat_m
                 loss = (err.sum(dim=[1, 2, 3]) / lat_m.sum(dim=[1, 2, 3]).clamp_min(1.0)).mean()
             else:
