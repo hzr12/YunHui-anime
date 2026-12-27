@@ -49,6 +49,6 @@ train:
   ema_sync_every: 10
   log_every: 10
   ckpt_every: 500
-  ckpt_minutes: 20
+  ckpt_minutes: 0               # 0 = disable time-based saving; only ckpt_every steps
   keep_local_ckpts: 1
   out_dir: out/stage1_256
