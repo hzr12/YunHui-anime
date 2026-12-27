@@ -91,11 +91,27 @@ class LiveTrainingStream:
         position already delivered using `Range: bytes=N-`, so no bytes are
         re-downloaded and tarfile never sees a truncated stream.
         """
+        import time as _time
         def _open(start: int):
             headers = {"Range": f"bytes={start}-"} if start > 0 else None
-            rr = self._session.get(url, stream=True, timeout=120, headers=headers)
-            rr.raise_for_status()
-            return rr, rr.iter_content(1 << 20)
+            for attempt in range(9):
+                try:
+                    rr = self._session.get(url, stream=True, timeout=120, headers=headers)
+                    if rr.status_code == 429:
+                        ra = rr.headers.get("Retry-After")
+                        wait = float(ra) if ra and ra.isdigit() else min(60.0, 2.0 * (2 ** attempt))
+                        print(f"[live-stream] 429 rate-limited, retry in {wait:.0f}s (attempt {attempt+1}/9): {url[:90]}", flush=True)
+                        rr.close()
+                        _time.sleep(wait)
+                        continue
+                    rr.raise_for_status()
+                    return rr, rr.iter_content(1 << 20)
+                except Exception as e:
+                    if attempt == 8:
+                        raise
+                    wait = min(60.0, 2.0 * (2 ** attempt))
+                    print(f"[live-stream] open failed {type(e).__name__}, retry in {wait:.0f}s: {str(e)[:80]}", flush=True)
+                    _time.sleep(wait)
 
         r, it = _open(resume_from)
         state = {"pos": resume_from, "retries": 0, "r": r}
