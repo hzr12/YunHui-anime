@@ -158,21 +158,40 @@ class YunHuiTrainer:
         self.opt.zero_grad(set_to_none=True)
 
     def fit_step(self, batches) -> float:
-        """One optimizer step over `batches` (grad-accumulated)."""
+        """One optimizer step over `batches` (grad-accumulated).
+
+        Non-finite losses/gradients are skipped (no optimizer step) so a bad
+        single sample never poisons weights; the first occurrence logs diagnostics.
+        """
         self._zero_grad()
         total = 0.0
         n = 0
+        bad = False
         for batch in batches:
             loss = self.training_step(batch) / self.grad_accum
+            if not torch.isfinite(loss):
+                bad = True
+                if not getattr(self, "_nan_reported", False):
+                    self._nan_reported = True
+                    pv = batch.get("pixel_values")
+                    print("[nan] non-finite loss at step", self.step,
+                          "| pixel finite:", (torch.isfinite(pv).all().item() if pv is not None else "?"),
+                          "| pixel min/max:", (float(pv.min()), float(pv.max())) if pv is not None else "?",
+                          flush=True)
+                break
             loss.backward()
             total += float(loss.detach().cpu())
             n += 1
-        grad_norm = None
-        if self.max_grad_norm and self.max_grad_norm > 0:
-            gn = torch.nn.utils.clip_grad_norm_(
-                [p for p in list(self.dit.parameters()) + list(self.adapter.parameters())
-                 if p.requires_grad], self.max_grad_norm)
-            grad_norm = float(gn)
+        gn = torch.nn.utils.clip_grad_norm_(
+            [p for p in list(self.dit.parameters()) + list(self.adapter.parameters())
+             if p.requires_grad], self.max_grad_norm) if self.max_grad_norm and self.max_grad_norm > 0 else None
+        grad_norm = float(gn) if gn is not None else None
+        if bad or (grad_norm is not None and not math.isfinite(grad_norm)):
+            if not getattr(self, "_nan_reported", False):
+                self._nan_reported = True
+                print(f"[nan] non-finite grad_norm={grad_norm} at step {self.step}; skipping optimizer step", flush=True)
+            self._zero_grad()
+            return float("nan")
         # schedule (linear warmup then cosine on base lr)
         factor = cosine_factor(self.step, self.total_steps, self.warmup_steps)
         self.opt.scale_lrs(factor)

@@ -202,7 +202,11 @@ class DiTBlock(nn.Module):
             if empty.any():
                 m = m.clone()
                 m[empty, 0] = True
-            mask = m[:, None, None, :]
+            # Use an additive float mask instead of bool: ROCm/Flash SDPA backends can
+            # produce NaN with boolean masks, while additive finfo.min is backend-stable.
+            neg = torch.finfo(q.dtype).min
+            mask = torch.zeros((b, 1, 1, l), device=q.device, dtype=q.dtype)
+            mask = mask.masked_fill(~m[:, None, None, :], neg)
         out = F.scaled_dot_product_attention(q, k, v, attn_mask=mask)
         out = out.transpose(1, 2).reshape(b, n, d)
         return self.cross_out(out)
