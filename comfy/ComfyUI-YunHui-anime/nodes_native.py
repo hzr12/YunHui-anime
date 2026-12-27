@@ -229,20 +229,29 @@ class YunHuiAnimeLoader:
 
     @classmethod
     def INPUT_TYPES(cls):
-        # Note: ComfyUI's frontend displays an "UNKNOWN" label for custom node
-        # widgets (benign — the node works; widget labels come from display_name).
-        names = []
         base = Path(os.environ.get("COMFYUI_MODELS", Path(os.getcwd()) / "models"))
+        yh_names = []
         for d in ("diffusion_models", "unet", ""):
             p = base / d
             if p.exists():
-                names += [f.name for f in p.iterdir() if f.suffix in (".safetensors", ".gguf")]
-        if not names:
-            names = ["YunHui-anime-v0.1-Q4_K_M.gguf", "YunHui-anime-v0.1.safetensors"]
+                yh_names += [f.name for f in p.iterdir() if f.suffix in (".safetensors", ".gguf")
+                             and not f.name.startswith("Spark-")]
+        if not yh_names:
+            yh_names = ["YunHui-anime-v0.1-Q4_K_M.gguf", "YunHui-anime-v0.1.safetensors"]
+        spark_dir = Path(os.environ.get("YUNHUI_ASSETS", "")) if os.environ.get("YUNHUI_ASSETS") else None
+        if spark_dir is None or not spark_dir.exists():
+            spark_dir = base / "spark"
+        spark_names = []
+        if spark_dir.exists():
+            spark_names += [str(f) for f in sorted(spark_dir.rglob("*.gguf"))]
+        spark_backend = ["hf_safetensors"]
+        if any("Spark-X2.6-1.7B" in n for n in spark_names):
+            spark_backend.insert(0, "gguf")
         return {"required": {
-            "model_name": (names, {"tooltip": "YunHui-anime .gguf or .safetensors in ComfyUI/models/diffusion_models/"}),
+            "model_name": (yh_names, {"tooltip": "YunHui-anime .gguf or .safetensors in ComfyUI/models/diffusion_models/"}),
             "dtype": (["bfloat16", "float16", "float32"],),
             "shift": ("FLOAT", {"default": 3.0, "min": 0.5, "max": 10.0, "step": 0.1}),
+            "spark_backend": (spark_backend, {"tooltip": "gguf = XHToken/Spark-X2.6-1.7B-GGUF (Q4_K_M/Q8_0); hf_safetensors = original HF snapshot"}),
         }}
 
     RETURN_TYPES = ("MODEL", "CLIP")
@@ -250,7 +259,7 @@ class YunHuiAnimeLoader:
     FUNCTION = "load"
     CATEGORY = "YunHui-anime"
 
-    def load(self, model_name, dtype, shift):
+    def load(self, model_name, dtype, shift, spark_backend="hf_safetensors"):
         from yunhui_anime.text.spark_hf import SparkHFBackend
         path = _resolve_model_path(model_name, "diffusion_models")
         dtype_t = {"bfloat16": torch.bfloat16, "float16": torch.float16, "float32": torch.float32}[dtype]
@@ -301,11 +310,21 @@ class YunHuiAnimeLoader:
 
         # Frozen Spark text encoder + our trained adapter exposed as official CLIP
         spark_assets = Path(os.environ.get("YUNHUI_ASSETS", "")) if os.environ.get("YUNHUI_ASSETS") else None
-        if spark_assets is None or not (spark_assets / "config.json").exists():
+        if spark_assets is None or not spark_assets.exists():
             cand = _REPO_ROOT / "assets" / "spark"
             spark_assets = cand if (cand / "config.json").exists() else Path(os.environ.get("COMFYUI_MODELS", Path(os.getcwd()) / "models")) / "spark"
-        spark = SparkHFBackend(model_id=str(spark_assets), device=load_device,
-                               dtype=torch.bfloat16, max_length=64)
+        if spark_backend == "gguf":
+            from yunhui_anime.text.spark_gguf import SparkGGUFBackend
+            gguf_cands = sorted(Path(spark_assets).rglob("Spark-X2.6-1.7B*.gguf"))
+            if not gguf_cands and (Path(os.environ.get("COMFYUI_MODELS", Path(os.getcwd()) / "models")) / "clip").exists():
+                gguf_cands = sorted((Path(os.environ.get("COMFYUI_MODELS", Path(os.getcwd()) / "models")) / "clip").rglob("Spark-X2.6-1.7B*.gguf"))
+            if not gguf_cands:
+                raise FileNotFoundError("Spark GGUF not found; put Spark-X2.6-1.7B-Q4_K_M.gguf in <ComfyUI>/models/spark/ or <ComfyUI>/models/clip/")
+            spark = SparkGGUFBackend(gguf_cands[0], device=load_device, dtype=torch.bfloat16,
+                                     max_length=64, tokenizer_dir=Path(spark_assets) if (Path(spark_assets)/"tokenizer.json").exists() else None)
+        else:
+            spark = SparkHFBackend(model_id=str(spark_assets), device=load_device,
+                                   dtype=torch.bfloat16, max_length=64)
         target = type("YHTarget", (), {})()
         target.params = {}
         target.tokenizer = _YunHuiTokenizer(spark.tokenizer, max_length=64)

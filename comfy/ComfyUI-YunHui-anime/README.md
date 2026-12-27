@@ -10,10 +10,18 @@ Put your model file in `<ComfyUI>/models/diffusion_models/` (or `<ComfyUI>/model
 - `YunHui-anime-v0.1-Q4_K_M.gguf` (GGUF, 901 MB, Q4_K_M)
 - or `YunHui-anime-v0.1.safetensors` + `YunHui-anime-v0.1.json`
 
-Put the frozen Spark text encoder in `<ComfyUI>/models/spark/` (or set `YUNHUI_ASSETS` to
-the directory containing `spark/`).  For VAE decoding, load the official Qwen-Image
-VAE (`Qwen/Qwen-Image` VAE `diffusion_pytorch_model.safetensors` + `config.json`)
-with ComfyUI's `VAELoader`.
+Spark text encoder (frozen) — choose in the `spark_backend` widget:
+- `gguf` (recommended): put `Spark-X2.6-1.7B-Q4_K_M.gguf` (from
+  `XHToken/Spark-X2.6-1.7B-GGUF`, ~1.0 GB) in `<ComfyUI>/models/spark/` or
+  `<ComfyUI>/models/clip/`.  If `tokenizer.json` from `XHToken/Spark-X2.6-1.7B`
+  is placed alongside, the exact HF tokenizer is used; otherwise the GGUF's built-in
+  gpt2 BPE merges/tokens drive a compatible fallback tokenizer.
+- `hf_safetensors`: put the 3.43 GB HF snapshot (`config.json`, `modeling_spark.py`,
+  `tokenizer.json`, `model-*.safetensors`) in `<ComfyUI>/models/spark/` or set
+  `YUNHUI_ASSETS` to its parent directory.
+
+For VAE decoding, load Qwen-Image VAE (`vae/config.json` +
+`vae/diffusion_pytorch_model.safetensors`) with ComfyUI's `VAELoader`.
 
 ## Workflow (`workflows/t2i_official.json`)
 
