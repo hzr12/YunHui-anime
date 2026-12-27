@@ -22,10 +22,23 @@ from pathlib import Path
 
 import torch
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_SRC = _REPO_ROOT / "src"
-if str(_SRC) not in sys.path and (_SRC / "yunhui_anime").exists():
-    sys.path.insert(0, str(_SRC))
+def _find_pkg_src() -> Path | None:
+    """Locate `yunhui_anime` when installed inside ComfyUI/custom_nodes."""
+    here = Path(__file__).resolve()
+    cands = [
+        here.parents[2] / "src",                                  # repo checkout: comfy/ComfyUI-YunHui-anime -> root/src
+        here.parent / "src",                                       # vendored inside custom node pack
+        here.parents[1] / "src",
+        Path(os.environ.get("YUNHUI_SRC", "")) if os.environ.get("YUNHUI_SRC") else None,
+    ]
+    for c in cands:
+        if c is not None and (c / "yunhui_anime").exists():
+            return c
+    return None
+
+_pkg_src = _find_pkg_src()
+if _pkg_src is not None and str(_pkg_src) not in sys.path:
+    sys.path.insert(0, str(_pkg_src))
 
 import comfy.model_base as cmb
 import comfy.model_management as mm
