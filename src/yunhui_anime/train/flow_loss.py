@@ -17,11 +17,13 @@ import torch
 def sample_timesteps(batch: int, device, shift: float = 3.0, generator: torch.Generator | None = None,
                      logit_normal: bool = True) -> torch.Tensor:
     """Return t in (0,1) (after resolution shift)."""
+    # generator may live on CPU (checkpoint-serializable); generate on its device then move
+    gen_device = generator.device if generator is not None else device
     if logit_normal:
-        z = torch.randn(batch, device=device, generator=generator)
-        t = torch.sigmoid(z)
+        z = torch.randn(batch, device=gen_device, generator=generator)
+        t = torch.sigmoid(z).to(device)
     else:
-        t = torch.rand(batch, device=device, generator=generator)
+        t = torch.rand(batch, device=gen_device, generator=generator).to(device)
     t = t.clamp(1e-5, 1 - 1e-5)
     if shift != 1.0:
         t = shift * t / (1.0 + (shift - 1.0) * t)
