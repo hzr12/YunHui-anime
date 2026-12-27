@@ -178,6 +178,25 @@ class YunHuiTrainer:
                           "| pixel finite:", (torch.isfinite(pv).all().item() if pv is not None else "?"),
                           "| pixel min/max:", (float(pv.min()), float(pv.max())) if pv is not None else "?",
                           flush=True)
+                    try:
+                        with torch.no_grad():
+                            z0, ctx, mask = self._encode_latents_and_text(batch)
+                            print("[nan] z0 finite:", torch.isfinite(z0).all().item(),
+                                  "min/max:", (float(z0.min()), float(z0.max())),
+                                  "| ctx finite:", torch.isfinite(ctx).all().item(),
+                                  "min/max:", (float(ctx.min()), float(ctx.max())),
+                                  "| mask true:", int(mask.sum()), "/", mask.numel(), flush=True)
+                            b = z0.shape[0]
+                            t = sample_timesteps(b, z0.device, shift=self.shift, generator=self.generator)
+                            x_t, eps, target = make_noisy(z0.float(), t)
+                            print("[nan] t:", t.tolist(), "eps finite:", torch.isfinite(eps).all().item(),
+                                  "target finite:", torch.isfinite(target).all().item(), flush=True)
+                            with torch.autocast("cuda", dtype=self.amp_dtype) if (self.device.type == "cuda" and self.amp_dtype in (torch.bfloat16, torch.float16)) else __import__("contextlib").nullcontext():
+                                v = self.dit(x_t, t, ctx.to(x_t.dtype), mask)
+                            print("[nan] v finite:", torch.isfinite(v).all().item(),
+                                  "min/max:", (float(v.min()), float(v.max())), flush=True)
+                    except Exception as e:
+                        print("[nan] diagnostic failed:", type(e).__name__, str(e)[:200], flush=True)
                 break
             loss.backward()
             total += float(loss.detach().cpu())
