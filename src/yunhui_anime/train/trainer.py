@@ -111,10 +111,12 @@ class YunHuiTrainer:
                 self._z0_reported = True
                 lm = getattr(self.vae, "latents_mean", None)
                 ls = getattr(self.vae, "latents_std", None)
+                lm_s = f"{float(lm.mean()):.4f}" if lm is not None else "-"
+                ls_s = f"{float(ls.mean()):.4f}" if ls is not None else "-"
                 print(f"[z0] shape={tuple(z0.shape)} mean={float(z0.mean()):.4f} "
                       f"std={float(z0.std()):.4f} min={float(z0.min()):.4f} max={float(z0.max()):.4f} "
                       f"finite={bool(torch.isfinite(z0).all())} | "
-                      f"mean_buf={float(lm.mean()):.4f} std_buf={float(ls.mean()):.4f}", flush=True)
+                      f"mean_buf={lm_s} std_buf={ls_s}", flush=True)
         if self.text_encoder is not None:
             with torch.no_grad():
                 hidden = self.text_encoder.encode_ids(input_ids, attn_mask)
