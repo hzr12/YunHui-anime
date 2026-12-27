@@ -171,7 +171,10 @@ def _resolve_resume(args, trainer):
             raise ValueError(f"unknown cloud backend {backend}")
         latest = store.read_latest()
         if not latest or "step" not in latest:
-            raise RuntimeError(f"no ckpts/latest.json found in {repo}")
+            # First run on a fresh ModelScope repo: no checkpoint yet -> train from scratch.
+            # checkpoints will be uploaded every ckpt_every / ckpt_minutes from now on.
+            print(f"[resume] no ckpts/latest.json in {repo}; starting from scratch", flush=True)
+            return None
         step = int(latest["step"])
         local = Path(trainer.out_dir) / f"ckpt-{step}"
         if not (local / "model.safetensors").exists():
