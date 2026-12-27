@@ -62,7 +62,9 @@ class AdapterBlock(nn.Module):
         # bidirectional self-attention with key-padding mask
         attn_mask = None
         if mask is not None:
-            attn_mask = mask.bool()[:, None, None, :]
+            neg = torch.finfo(q.dtype).min
+            attn_mask = torch.zeros((b, 1, 1, l), device=q.device, dtype=q.dtype)
+            attn_mask = attn_mask.masked_fill(~mask.bool()[:, None, None, :], neg)
         o = F.scaled_dot_product_attention(q, k, v, attn_mask=attn_mask)
         o = o.transpose(1, 2).reshape(b, l, h)
         x = x + self.out(o)

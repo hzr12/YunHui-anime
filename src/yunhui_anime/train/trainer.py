@@ -141,7 +141,16 @@ class YunHuiTrainer:
         # autocast: model params are fp32/bf16 per dtype; use autocast only for cuda bf16/fp16
         use_amp = self.device.type == "cuda" and self.amp_dtype in (torch.bfloat16, torch.float16)
         ac = torch.autocast("cuda", dtype=self.amp_dtype) if use_amp else nullcontext()
-        with ac:
+        # ROCm flash SDPA with an attention mask can produce NaN; mem_efficient is
+        # numerically stable with masked cross/caption attention (probe: OK 0.000s).
+        sdpa_ctx = nullcontext()
+        if self.device.type == "cuda":
+            try:
+                from torch.nn.attention import sdpa_kernel, SDPBackend
+                sdpa_ctx = sdpa_kernel(SDPBackend.EFFICIENT_ATTENTION)
+            except Exception:
+                pass
+        with ac, sdpa_ctx:
             v = self.dit(x_t, t, ctx.to(x_t.dtype), mask)
             if "pixel_mask" in batch:
                 # downsample valid mask to latent grid (8x) and apply to per-sample loss
