@@ -325,12 +325,11 @@ class YunHuiAnimeLoader:
 
         # Frozen Spark text encoder + our trained adapter exposed as official CLIP
         spark_assets = Path(os.environ.get("YUNHUI_ASSETS", "")) if os.environ.get("YUNHUI_ASSETS") else None
+        mbase = Path(os.environ.get("COMFYUI_MODELS", Path(os.getcwd()) / "models"))
         if spark_assets is None or not spark_assets.exists():
-            cand = _REPO_ROOT / "assets" / "spark"
-            spark_assets = cand if (cand / "config.json").exists() else Path(os.environ.get("COMFYUI_MODELS", Path(os.getcwd()) / "models")) / "spark"
+            spark_assets = mbase / "text_encoders" / "hf_spark" if (mbase / "text_encoders" / "hf_spark" / "config.json").exists() else mbase / "spark"
         if spark_backend == "gguf":
             from yunhui_anime.text.spark_gguf import SparkGGUFBackend
-            mbase = Path(os.environ.get("COMFYUI_MODELS", Path(os.getcwd()) / "models"))
             search = ([Path(os.environ["YUNHUI_ASSETS"])] if os.environ.get("YUNHUI_ASSETS") else []) + \
                      [mbase / "text_encoders", mbase / "clip", mbase / "spark"]
             gguf_cands = []
