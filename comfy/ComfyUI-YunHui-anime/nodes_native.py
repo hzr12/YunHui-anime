@@ -264,7 +264,6 @@ class YunHuiAnimeLoader:
             spark_backend.insert(0, "gguf")
         return {"required": {
             "model_name": (yh_names, {"tooltip": "YunHui-anime .gguf or .safetensors in ComfyUI/models/diffusion_models/"}),
-            "dtype": (["bfloat16", "float16", "float32"],),
             "shift": ("FLOAT", {"default": 3.0, "min": 0.5, "max": 10.0, "step": 0.1}),
             "spark_backend": (spark_backend, {"tooltip": "gguf = XHToken/Spark-X2.6-1.7B-GGUF (Q4_K_M/Q8_0); hf_safetensors = original HF snapshot"}),
         }}
@@ -274,10 +273,11 @@ class YunHuiAnimeLoader:
     FUNCTION = "load"
     CATEGORY = "YunHui-anime"
 
-    def load(self, model_name, dtype, shift, spark_backend="hf_safetensors"):
+    def load(self, model_name, shift, spark_backend="hf_safetensors"):
+        """GGUF weights are dequantized to bfloat16 at runtime (matches training)."""
         from yunhui_anime.text.spark_hf import SparkHFBackend
         path = _resolve_model_path(model_name, "diffusion_models")
-        dtype_t = {"bfloat16": torch.bfloat16, "float16": torch.float16, "float32": torch.float32}[dtype]
+        dtype_t = torch.bfloat16
         meta = {}
         if path.suffix == ".gguf":
             from yunhui_anime.export.gguf_reader import read_gguf
@@ -358,7 +358,6 @@ class YunHuiAnimeLoader:
         clip.patcher = cmp.ModelPatcher(clip.cond_stage_model,
                                        load_device=load_device, offload_device=offload_device,
                                        fast_disk=False)
-        clip.patcher.set_model_compute_dtype(torch.float32)
         clip.patcher.hook_mode = None
         clip.patcher.is_clip = True
         clip.apply_hooks_to_conds = None
