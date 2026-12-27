@@ -336,7 +336,8 @@ def main():
     device = tcfg.get("device", "cuda")
     vae = QwenImageVAE.from_pretrained(str(Path(args.assets) / "qwen_image" / "vae"),
                                        dtype=torch.bfloat16, device=device)
-    spark = SparkHFBackend(device=device, dtype=torch.bfloat16,
+    spark = SparkHFBackend(model_id=str(Path(args.assets) / "spark"),
+                           device=device, dtype=torch.bfloat16,
                            max_length=tcfg.get("text_max_length", 64))
     tr = YunHuiTrainer(
         dit, adapter, vae, spark, device=device,

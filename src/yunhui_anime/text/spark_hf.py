@@ -5,6 +5,8 @@ Only used for *feature extraction*: returns the final-layer RMSNorm hidden state
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import torch
 from torch import nn
 
@@ -92,11 +94,17 @@ def patch_spark_for_transformers5(module) -> bool:
 
 
 class SparkHFBackend(nn.Module):
-    def __init__(self, model_id: str = DEFAULT_MODEL_ID, revision: str | None = DEFAULT_REVISION,
+    def __init__(self, model_id: str | Path = DEFAULT_MODEL_ID, revision: str | None = DEFAULT_REVISION,
                  dtype: torch.dtype = torch.bfloat16, device: str = "cpu",
                  tokenizer_id: str | None = None, max_length: int = 128):
         super().__init__()
         from transformers import AutoTokenizer, AutoModelForCausalLM
+        local_path = Path(model_id).expanduser()
+        if local_path.is_dir():
+            # A local snapshot contains config/code/tokenizer/weights together.
+            # Never ask the Hub for a pinned revision when the caller gave us a local dir.
+            model_id = str(local_path.resolve())
+            revision = None
         self.model_id = model_id
         self.revision = revision
         self.max_length = max_length

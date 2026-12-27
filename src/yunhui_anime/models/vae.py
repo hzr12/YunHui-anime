@@ -36,9 +36,19 @@ class QwenImageVAE(nn.Module):
         self.register_buffer("latents_std", std.view(1, -1, 1, 1), persistent=False)
 
     @classmethod
-    def from_pretrained(cls, path: str, dtype=torch.bfloat16, device="cpu", **kwargs):
+    def from_pretrained(cls,path: str, dtype=torch.bfloat16, device="cpu",
+                        tile_size: int = 256, tile_stride: int = 192, **kwargs):
         from diffusers import AutoencoderKLQwenImage
         vae = AutoencoderKLQwenImage.from_pretrained(path, torch_dtype=dtype, **kwargs)
+        # Full-frame 1024px VAE encode needs >5 GiB for a single conv3d activation
+        # (measured OOM on 48GB ROCm). Tiled encode splits into overlapping 256px
+        # tiles with 64px blend, cutting peak VAE activation ~16x with seamless output.
+        if hasattr(vae, "enable_tiling"):
+            vae.enable_tiling(tile_sample_min_height=tile_size,
+                              tile_sample_min_width=tile_size,
+                              tile_sample_stride_height=tile_stride,
+                              tile_sample_stride_width=tile_stride)
+            print(f"[vae] tiling enabled: tile={tile_size}, stride={tile_stride}", flush=True)
         return cls(vae, dtype=dtype, device=device)
 
     @torch.no_grad()

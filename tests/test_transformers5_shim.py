@@ -97,6 +97,10 @@ def test_shim_fixes_tied_weights_keys_type():
 def test_tied_keys_shim_survives_late_dynamic_import():
     """Cloud failure order: base shim installed before trust_remote_code loads modeling_spark."""
     from yunhui_anime.text.spark_hf import patch_transformers5_tied_keys
+    import transformers
+    if int(transformers.__version__.split(".")[0]) < 5:
+        assert patch_transformers5_tied_keys() is False
+        pytest.skip("transformers 4.x needs no tied-keys shim")
     assert patch_transformers5_tied_keys() is True  # second call is idempotent (returns False)
     assert patch_transformers5_tied_keys() is False
     import importlib
@@ -105,3 +109,54 @@ def test_tied_keys_shim_survives_late_dynamic_import():
     cfg = ms.Spark2_5Config(**{k: v for k, v in cfgd["config"].items() if k not in ("model_type",)})
     m = ms.Spark2_5ForCausalLM(cfg)  # previously crashed with AttributeError: 'list' object has no attribute 'keys'
     assert m(input_ids=cfgd["ids"]).logits.shape[0] == cfgd["ids"].shape[0]
+
+
+def test_spark_hf_backend_loads_local_snapshot(tmp_path):
+    """The real SparkHFBackend/AutoModel path must work from a local assets/spark dir."""
+    import json
+    import shutil
+    from safetensors.torch import save_file
+    from tokenizers import Tokenizer
+    from tokenizers.models import WordLevel
+    from tokenizers.pre_tokenizers import Whitespace
+    from transformers import PreTrainedTokenizerFast
+
+    d = tmp_path / "spark"
+    d.mkdir()
+    for f in ("modeling_spark.py", "configuration_spark.py"):
+        shutil.copy(SPARK_PKG / f, d / f)
+    cfgd = torch.load(CFG, weights_only=False)
+    cfg = dict(cfgd["config"])
+    cfg.update(
+        architectures=["Spark2_5ForCausalLM"],
+        auto_map={
+            "AutoConfig": "configuration_spark.Spark2_5Config",
+            "AutoModel": "modeling_spark.Spark2_5Model",
+            "AutoModelForCausalLM": "modeling_spark.Spark2_5ForCausalLM",
+        },
+        tie_word_embeddings=True,  # same as the real Spark config.json
+    )
+    (d / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+    sd = torch.load(STATE, weights_only=True)
+    # The real HF checkpoint has no lm_head.weight either: it is tied to the embedding.
+    save_file({"model." + k: v for k, v in sd.items()}, str(d / "model.safetensors"))
+    tok = Tokenizer(WordLevel({"[UNK]": 0, "[PAD]": 1, "[EOS]": 2}, unk_token="[UNK]"))
+    tok.pre_tokenizer = Whitespace()
+    fast = PreTrainedTokenizerFast(tokenizer_object=tok, unk_token="[UNK]",
+                                   pad_token="[PAD]", eos_token="[EOS]")
+    fast.save_pretrained(str(d))
+
+    from yunhui_anime.text.spark_hf import SparkHFBackend
+    be = SparkHFBackend(model_id=str(d), dtype=torch.float32, device="cpu", max_length=12)
+    assert be.model_id == str(d.resolve())
+    assert be.revision is None
+    assert be.model.lm_head.weight is be.model.model.embedding.weight
+    with torch.no_grad():
+        ids = torch.tensor([[5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]])
+        out = be.encode_ids(ids)
+    assert out.shape == (1, 12, 64)
+    assert not out.requires_grad
+    assert all(not p.requires_grad for p in be.parameters())
+    # encode_texts exercises the local tokenizer as well as the mask shim.
+    hidden, mask = be.encode_texts(["hello world"], max_length=12)
+    assert hidden.shape[0] == 1 and mask.shape == hidden.shape[:2]

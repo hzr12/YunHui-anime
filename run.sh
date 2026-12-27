@@ -61,6 +61,7 @@ export MODELSCOPE_TOKEN="${MODELSCOPE_TOKEN:-ms-}"
 export YH_CLOUD_REPO="${YH_CLOUD_REPO:-}"
 
 export PYTHONPATH="$ROOT_DIR/src${PYTHONPATH:+:$PYTHONPATH}"
+export PYTORCH_CUDA_ALLOC_CONF="${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}"
 
 log() { printf '\033[1;36m[run]\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m[run] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
