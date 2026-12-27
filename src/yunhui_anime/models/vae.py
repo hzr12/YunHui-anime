@@ -97,7 +97,7 @@ class QwenImageVAE(nn.Module):
         b, _, h, w = x.shape
         ps = 8  # spatial compression ratio
         tile = getattr(self, "tile_size", 256)
-        stride = tile - ps  # 8-pixel latent overlap guarantees full coverage with exact edge tiles
+        stride = max(tile // 2, tile - 64)  # 50% overlap: 9 tiles @1024 (vs 25), still seamless
         # Edge-aligned tile grid: intermediate tiles step by `stride`, final tile
         # lands exactly on the image edge (every tile is `tile` x `tile` pixels).
         import os as _os

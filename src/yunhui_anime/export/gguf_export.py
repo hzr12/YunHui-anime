@@ -5,7 +5,7 @@ config as GGUF metadata KV pairs.  Read back by
 `yunhui_anime.export.gguf_reader.read_gguf` (also used by the ComfyUI node pack).
 
 Quantization: f32/f16 exact; Q8_0 is the quality-gated quantized target
-(docs/PLAN.md §6: Q8 vs BF16 rel-err < 1e-2 on test tensors).  bf16 is stored as
+(docs/PLAN.md 搂6: Q8 vs BF16 rel-err < 1e-2 on test tensors).  bf16 is stored as
 f32 because GGUF has no native bf16 type.
 """
 from __future__ import annotations
@@ -71,25 +71,39 @@ def _gguf_value(v, vtype: int) -> bytes:
 
 
 def _write_gguf(path: Path, tensors: dict, meta: dict) -> int:
-    buf = bytearray(b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(meta)))
+    """Stream GGUF v3 to disk: constant memory (no multi-GB bytearray copies)."""
+    header = bytearray(b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(meta)))
     for k, (vtype, value) in meta.items():
-        buf += _gguf_string(k) + struct.pack("<I", vtype) + _gguf_value(value, vtype)
+        header += _gguf_string(k) + struct.pack("<I", vtype) + _gguf_value(value, vtype)
+    # Tensor-info entries have fixed size once offsets are known to be 8 bytes.
+    # Build them once with placeholder offsets to compute the exact data_start,
+    # then stream data while patching each 8-byte offset directly in `infos`.
     infos = bytearray()
-    data = bytearray()
+    offset_positions = []
     for name, (qtype, shape, raw) in tensors.items():
-        pad = (-len(data)) % 32
-        data += b"\0" * pad
         infos += _gguf_string(name) + struct.pack("<I", len(shape))
         infos += struct.pack("<" + "Q" * len(shape), *reversed(shape))
         infos += struct.pack("<I", qtype)
-        infos += struct.pack("<Q", len(data))  # offset after this tensor's 32B alignment pad
-        data += raw
-    buf += infos
-    pad = (-len(buf)) % 32
-    buf += b"\0" * pad
-    buf += data
-    path.write_bytes(bytes(buf))
-    return len(buf)
+        offset_positions.append(len(infos))
+        infos += struct.pack("<Q", 0)
+    prefix_len = len(header) + len(infos)
+    data_start = prefix_len + (-prefix_len) % 32
+    assert data_start >= prefix_len
+    with path.open("wb") as f:
+        f.write(header)
+        f.write(infos)
+        f.write(b"\0" * (data_start - prefix_len))
+        assert f.tell() == data_start
+        for (name, (qtype, shape, raw)), pos in zip(tensors.items(), offset_positions):
+            pad = (-f.tell()) % 32
+            if pad:
+                f.write(b"\0" * pad)
+            infos[pos:pos + 8] = struct.pack("<Q", f.tell() - data_start)
+            f.write(raw)
+        total = f.tell()
+        f.seek(len(header))
+        f.write(infos)
+    return total
 
 
 def quantize_choice(s: str) -> int:
@@ -99,9 +113,10 @@ def quantize_choice(s: str) -> int:
 
 def export_checkpoint(ckpt: Path, out: Path, quant: str = "q8_0") -> int:
     from safetensors.torch import load_file
-    sd = load_file(str(Path(ckpt) / "model.safetensors"))
+    ckpt = Path(ckpt)
+    sd = load_file(str(ckpt / "model.safetensors")) if ckpt.is_dir() else load_file(str(ckpt))
     cfg = {}
-    mp = Path(ckpt) / "meta.json"
+    mp = ckpt / "meta.json" if ckpt.is_dir() else ckpt.with_name("meta.json")
     if mp.exists():
         meta_all = json.loads(mp.read_text(encoding="utf-8"))
         cfg = meta_all.get("extra", meta_all)
