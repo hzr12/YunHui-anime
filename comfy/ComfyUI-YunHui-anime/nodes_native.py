@@ -238,14 +238,16 @@ class YunHuiAnimeLoader:
                              and not f.name.startswith("Spark-")]
         if not yh_names:
             yh_names = ["YunHui-anime-v0.1-Q4_K_M.gguf", "YunHui-anime-v0.1.safetensors"]
-        spark_dir = Path(os.environ.get("YUNHUI_ASSETS", "")) if os.environ.get("YUNHUI_ASSETS") else None
-        if spark_dir is None or not spark_dir.exists():
-            spark_dir = base / "spark"
+        spark_dirs = []
+        if os.environ.get("YUNHUI_ASSETS"):
+            spark_dirs.append(Path(os.environ["YUNHUI_ASSETS"]))
+        spark_dirs += [base / "text_encoders", base / "clip", base / "spark"]
         spark_names = []
-        if spark_dir.exists():
-            spark_names += [str(f) for f in sorted(spark_dir.rglob("*.gguf"))]
+        for d in spark_dirs:
+            if d.exists():
+                spark_names += [str(f) for f in sorted(d.rglob("Spark-X2.6-1.7B*.gguf"))]
         spark_backend = ["hf_safetensors"]
-        if any("Spark-X2.6-1.7B" in n for n in spark_names):
+        if spark_names:
             spark_backend.insert(0, "gguf")
         return {"required": {
             "model_name": (yh_names, {"tooltip": "YunHui-anime .gguf or .safetensors in ComfyUI/models/diffusion_models/"}),
@@ -315,13 +317,20 @@ class YunHuiAnimeLoader:
             spark_assets = cand if (cand / "config.json").exists() else Path(os.environ.get("COMFYUI_MODELS", Path(os.getcwd()) / "models")) / "spark"
         if spark_backend == "gguf":
             from yunhui_anime.text.spark_gguf import SparkGGUFBackend
-            gguf_cands = sorted(Path(spark_assets).rglob("Spark-X2.6-1.7B*.gguf"))
-            if not gguf_cands and (Path(os.environ.get("COMFYUI_MODELS", Path(os.getcwd()) / "models")) / "clip").exists():
-                gguf_cands = sorted((Path(os.environ.get("COMFYUI_MODELS", Path(os.getcwd()) / "models")) / "clip").rglob("Spark-X2.6-1.7B*.gguf"))
+            mbase = Path(os.environ.get("COMFYUI_MODELS", Path(os.getcwd()) / "models"))
+            search = ([Path(os.environ["YUNHUI_ASSETS"])] if os.environ.get("YUNHUI_ASSETS") else []) + \
+                     [mbase / "text_encoders", mbase / "clip", mbase / "spark"]
+            gguf_cands = []
+            for d in search:
+                if d.exists():
+                    gguf_cands = sorted(d.rglob("Spark-X2.6-1.7B*.gguf"))
+                    if gguf_cands:
+                        break
             if not gguf_cands:
-                raise FileNotFoundError("Spark GGUF not found; put Spark-X2.6-1.7B-Q4_K_M.gguf in <ComfyUI>/models/spark/ or <ComfyUI>/models/clip/")
+                raise FileNotFoundError("Spark GGUF not found; put Spark-X2.6-1.7B-Q4_K_M.gguf in <ComfyUI>/models/text_encoders/ (or clip/ or spark/)")
+            tok_dir = next((d for d in search if (d / "tokenizer.json").exists()), None)
             spark = SparkGGUFBackend(gguf_cands[0], device=load_device, dtype=torch.bfloat16,
-                                     max_length=64, tokenizer_dir=Path(spark_assets) if (Path(spark_assets)/"tokenizer.json").exists() else None)
+                                     max_length=64, tokenizer_dir=tok_dir)
         else:
             spark = SparkHFBackend(model_id=str(spark_assets), device=load_device,
                                    dtype=torch.bfloat16, max_length=64)
